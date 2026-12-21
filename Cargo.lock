@@ -652,7 +652,7 @@ dependencies = [
  "fdsm",
  "fdsm-ttf-parser",
  "ffmpeg-next",
- "fitsrs",
+ "fitsio-pure",
  "futures",
  "gif 0.14.2",
  "gif-dispose",
@@ -1529,18 +1529,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
-name = "enum_dispatch"
-version = "0.3.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa18ce2bc66555b3218614519ac839ddb759a7d6720732f979ef8d13be147ecd"
-dependencies = [
- "once_cell",
- "proc-macro2",
- "quote 1.0.47",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "enumflags2"
 version = "0.7.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1752,21 +1740,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ef25905e51abafe4dcea6c15fec58c57b601cdbd0ee53d22ea1d3016c587d39b"
 
 [[package]]
-name = "fitsrs"
-version = "0.4.1"
+name = "fitsio-pure"
+version = "0.31.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f882ef4d0334f5fc1f1f23a0a8eb51c67207a58d69e0ed17039dfdc66e8a107a"
+checksum = "89852a2668ecd6ed5d7d4bf3024a4173f23482606be182dab9114b989e628562"
 dependencies = [
- "async-trait",
- "byteorder",
- "flate2",
- "futures",
- "indexmap",
- "log",
- "quick-error",
- "serde",
- "serde_repr",
- "wcs",
+ "bytemuck",
+ "libm",
+ "miniz_oxide 0.9.1",
 ]
 
 [[package]]
@@ -2636,8 +2617,6 @@ checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.1",
- "serde",
- "serde_core",
 ]
 
 [[package]]
@@ -3446,12 +3425,6 @@ checksum = "62bb907fe88d54d8d9ce32a3cceab4218ed2f6b7d35617cafe9adf84e43919cb"
 dependencies = [
  "libc",
 ]
-
-[[package]]
-name = "mapproj"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cef28b23f82a86b32a30cfbd8e45fb66645bd677b150636ae277ac9295054c44"
 
 [[package]]
 name = "matrixmultiply"
@@ -6302,19 +6275,6 @@ dependencies = [
  "log",
  "once_cell",
  "pkg-config",
-]
-
-[[package]]
-name = "wcs"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "596ba3e58d9861b3323c3cc572c3c7453f48e9b357c89ec04b16c5f9babcfd91"
-dependencies = [
- "enum_dispatch",
- "mapproj",
- "paste",
- "quick-error",
- "serde",
 ]
 
 [[package]]
