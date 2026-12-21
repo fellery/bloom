@@ -126,7 +126,7 @@ impl ViewGeometry {
         if self.rotation.is_multiple_of(2) {
             vec2(1.0 / (self.viewport.x * k.x), 1.0 / (self.viewport.y * k.y))
         } else {
-            vec2(1.0 / (self.viewport.y * k.y), 1.0 / (self.viewport.x * k.x))
+            vec2(1.0 / (self.viewport.y * k.x), 1.0 / (self.viewport.x * k.y))
         }
     }
 }
@@ -818,6 +818,40 @@ mod display_harness {
             });
         }
         u
+    }
+
+    fn screen_extent(g: ViewGeometry) -> Vec2 {
+        let mut lo = Vec2::splat(f32::MAX);
+        let mut hi = Vec2::splat(f32::MIN);
+        for t in tiles(SRC, TILE) {
+            let Some(p) = place_tile(t, g) else { continue };
+            let q = quad_ndc(&p);
+            lo = lo.min(vec2(q[0], q[1]));
+            hi = hi.max(vec2(q[2], q[3]));
+        }
+        (hi - lo) * 0.5 * g.viewport
+    }
+
+    #[test]
+    fn a_quarter_turn_swaps_the_documents_extent_on_screen() {
+        let region = [0.0, 0.0, SRC, 20000.0];
+        for doc_size in [vec2(15000.0, 20000.0), vec2(15000.0, 10000.0)] {
+            let upright = geometry_sized(region, doc_size, 0.05, Vec2::ZERO);
+            let flat = screen_extent(upright);
+            for rotation in [1u8, 3] {
+                let turned = screen_extent(ViewGeometry {
+                    rotation,
+                    ..upright
+                });
+                assert!(
+                    (turned.x - flat.y).abs() < 0.5 && (turned.y - flat.x).abs() < 0.5,
+                    "a {doc_size} document from a {region:?} source, turned \
+                     {rotation} quarter(s): on screen {turned} where turning \
+                     {flat} should give {}",
+                    vec2(flat.y, flat.x)
+                );
+            }
+        }
     }
 
     #[test]
