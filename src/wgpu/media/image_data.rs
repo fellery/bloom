@@ -10,6 +10,13 @@
 //! backing store for an image that is no longer displayed, though it only runs
 //! when selecting a different image, so it never lowers the peak for the image
 //! being viewed.
+//!
+//! FITS is read for its first image HDU, not its primary, because a
+//! tile-compressed file (.fits.fz) keeps the image in an extension behind an
+//! empty primary. Values are physical (BSCALE and BZERO applied) and BLANK
+//! pixels come back as NaN, so they stay out of the min/max stretch and draw
+//! black. Only a flat image gets a stand-in range: a valid BSCALE can make
+//! the whole span smaller than any fixed floor.
 
 use std::fs::File;
 use std::io::{BufReader, Error};
@@ -710,8 +717,6 @@ impl ImageData {
         let file = File::open(path).map_err(ImageError::IoError)?;
         let mut fits = FitsReader::seekable(file).map_err(fits_error)?;
 
-        // The first HDU holding pixels: tile-compressed files keep the image
-        // in an extension behind an empty primary.
         let hdu = fits
             .next_image_hdu()
             .map_err(fits_error)?
@@ -727,8 +732,6 @@ impl ImageData {
             }
         };
 
-        // Physical values of the first plane, streamed from the file: BSCALE/BZERO
-        // applied, BLANK pixels as NaN, which the range skips and draws black.
         let floats: Vec<f32> = fits
             .read_physical(&Region::Plane(0), Blank::Nan)
             .map_err(fits_error)?;
@@ -740,8 +743,6 @@ impl ImageData {
                 max = max.max(v);
             }
         }
-        // Physical values can span far less than 1e-10 (a BSCALE of 1e-16 is
-        // valid), so only a flat image needs a stand-in range.
         let range = if max > min { max - min } else { 1.0 };
 
         let mut pixels = Vec::with_capacity(floats.len() * 4);
@@ -857,7 +858,7 @@ impl ImageData {
                     (&["dcm", "dicom"], ImageData::load_dicom),
                     (&["dds"], ImageData::load_dds),
                     (&["ktx2"], ImageData::load_ktx2),
-                    (&["fits", "fit", "fts"], ImageData::load_fits),
+                    (&["fits", "fit", "fts", "fz"], ImageData::load_fits),
                     (&["eps", "ps", "epsf"], ImageData::load_eps),
                     (
                         &[
@@ -984,5 +985,57 @@ mod tests {
         let img = result.expect("kra loads");
         assert_eq!((img.width, img.height), (2, 2));
         assert_eq!(*img.pixels_snapshot(), pixels);
+    }
+
+    fn fits_i16_row(values: &[i16], blank: Option<i16>) -> Vec<u8> {
+        let mut cards = vec![
+            format!("SIMPLE  = {:>20}", "T"),
+            format!("BITPIX  = {:>20}", 16),
+            format!("NAXIS   = {:>20}", 2),
+            format!("NAXIS1  = {:>20}", values.len()),
+            format!("NAXIS2  = {:>20}", 1),
+        ];
+        if let Some(b) = blank {
+            cards.push(format!("BLANK   = {b:>20}"));
+        }
+        cards.push("END".to_string());
+        let mut out = Vec::new();
+        for card in cards {
+            out.extend_from_slice(format!("{card:<80}").as_bytes());
+        }
+        out.resize(out.len().div_ceil(2880) * 2880, b' ');
+        for v in values {
+            out.extend_from_slice(&v.to_be_bytes());
+        }
+        out.resize(out.len().div_ceil(2880) * 2880, 0);
+        out
+    }
+
+    fn fits_greys(name: &str, bytes: &[u8]) -> Vec<u8> {
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let result = ImageData::load_fits(&path);
+        let _ = std::fs::remove_file(&path);
+        let img = result.expect("fits loads");
+        img.pixels_snapshot().chunks(4).map(|p| p[0]).collect()
+    }
+
+    #[test]
+    fn fits_blank_pixels_stay_out_of_the_stretch() {
+        let bytes = fits_i16_row(&[1000, 1020, 1040, -32768], Some(-32768));
+        let greys = fits_greys("bloom-test-blank.fits", &bytes);
+        assert_eq!(greys, vec![0, 127, 255, 0]);
+    }
+
+    #[test]
+    fn a_fits_fz_file_opens_as_fits() {
+        let path = std::env::temp_dir().join("bloom-test-compressed.fits.fz");
+        std::fs::write(&path, fits_i16_row(&[0, 10], None)).unwrap();
+        let result = ImageData::load_media_inner(&path);
+        let _ = std::fs::remove_file(&path);
+        let Ok(MediaData::Image(img)) = result else {
+            panic!("a .fits.fz file did not load as an image");
+        };
+        assert_eq!((img.width, img.height), (2, 1));
     }
 }
