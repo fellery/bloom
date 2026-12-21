@@ -36,11 +36,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y pkg-config libheif-dev libdav1d-dev clang libclang-dev libasound2-dev
           ffmpeg_url=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
-            "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases?per_page=20" \
-            | grep -oE '"browser_download_url": *"[^"]*linux64-gpl-shared-9\.0\.tar\.xz"' \
+            "https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases?per_page=20" \
+            | grep -oE '"browser_download_url": *"[^"]*linux64-gpl-shared-9\.1\.tar\.xz"' \
             | grep -oE 'https://[^"]*' | head -n1)
           if [ -z "$ffmpeg_url" ]; then
-            echo "::error::could not resolve an n9.0 gpl-shared FFmpeg build" >&2
+            echo "::error::could not resolve an n9.1 gpl-shared FFmpeg build" >&2
             exit 1
           fi
           echo "Downloading $ffmpeg_url"
