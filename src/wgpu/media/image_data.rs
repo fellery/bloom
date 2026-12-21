@@ -961,4 +961,37 @@ mod tests {
             assert_eq!(&px[o..o + 4], &[g, g, g, 255], "pixel {i}");
         }
     }
+
+    #[test]
+    fn kra_loads_its_merged_image_from_a_deflated_entry() {
+        use std::io::{Cursor, Write};
+
+        let pixels = vec![
+            255u8, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 0, 10, 20, 30, 40,
+        ];
+        let mut png = Vec::new();
+        image::RgbaImage::from_raw(2, 2, pixels.clone())
+            .unwrap()
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+
+        let mut kra = Vec::new();
+        let mut writer = zip::ZipWriter::new(Cursor::new(&mut kra));
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        writer.start_file("mimetype", opts).unwrap();
+        writer.write_all(b"application/x-krita").unwrap();
+        writer.start_file("mergedimage.png", opts).unwrap();
+        writer.write_all(&png).unwrap();
+        writer.finish().unwrap();
+
+        let path = std::env::temp_dir().join("bloom-test-merged.kra");
+        std::fs::write(&path, &kra).unwrap();
+        let result = ImageData::load_kra(&path);
+        let _ = std::fs::remove_file(&path);
+
+        let img = result.expect("kra loads");
+        assert_eq!((img.width, img.height), (2, 2));
+        assert_eq!(*img.pixels_snapshot(), pixels);
+    }
 }
