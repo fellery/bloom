@@ -1,4 +1,4 @@
-//! The zoom percentage field, dragged to scrub or clicked to type.//!
+//! The zoom percentage field, dragged to scrub or clicked to type.
 //! A press starts in Pending rather than in Dragging. Releasing from there
 //! opens the text editor, and moving 4px sideways first promotes it to a drag,
 //! so one control handles both a click to type and a drag to scrub without the
