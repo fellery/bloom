@@ -108,6 +108,7 @@ pub const SUPPORTED: &[&str] = &[
     "fits",
     "fit",
     "fts",
+    "fz",
     "eps",
     "ps",
     "epsf",
@@ -274,6 +275,18 @@ mod tests {
         let gallery = Gallery::new(&dir.join("a.jpg"));
 
         assert_eq!(names(&gallery), vec!["a.jpg", "b.PNG"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_compressed_fits_file_is_listed() {
+        let dir = fixture("fits-fz");
+        std::fs::write(dir.join("a.fits"), b"x").unwrap();
+        std::fs::write(dir.join("b.fits.fz"), b"x").unwrap();
+
+        let gallery = Gallery::new(&dir.join("a.fits"));
+
+        assert_eq!(names(&gallery), vec!["a.fits", "b.fits.fz"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
