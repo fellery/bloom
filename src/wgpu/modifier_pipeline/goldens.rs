@@ -1335,6 +1335,18 @@ fn golden_resize_mid_chain_multi_tile() {
     run_resize_golden("resize/mid-chain-2x2", &chain, Some(FORCED_TILE_DIM), 4);
 }
 
+#[test]
+fn golden_a_pointwise_stage_after_a_resize() {
+    use crate::modifiers::kinds::Exposure;
+    let exposure = Modifier::new(ModifierKind::Exposure(Exposure { exposure: 0.5 }));
+    for (label, resize) in [
+        ("pointwise/after-half", resize_half()),
+        ("pointwise/after-double", resize_double()),
+    ] {
+        run_resize_golden(label, &[resize, exposure.clone()], None, 4);
+    }
+}
+
 fn resize_double() -> Modifier {
     use crate::modifiers::kinds::{Resize, ResizeFilter, ResizeMode};
     Modifier::new(ModifierKind::Resize(Resize {

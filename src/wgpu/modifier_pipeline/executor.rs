@@ -678,6 +678,7 @@ impl ModifierPipeline {
             let mut mb_pool_used = 0usize;
             let mut text_pool_used = 0usize;
             let mut drawing_pool_used = 0usize;
+            let mut resample_pool_used = 0usize;
             let mut slab_slot = 0usize;
 
             let mut prev = self.gather_render(
@@ -1004,12 +1005,12 @@ impl ModifierPipeline {
                         let mid_r = [out_r[0], prev.rect[1], out_r[2], prev.rect[3]];
                         let (mw, mh) = rect_dims(mid_r, scale);
                         let mid = self.pooled_stage(device, &mut slab_slot, mw, mh, mid_r);
-                        while self.resample_uniforms.len() < (pool_used + 1) * 2 {
+                        while self.resample_uniforms.len() < (resample_pool_used + 1) * 2 {
                             self.resample_uniforms
                                 .push(self.resample.uniform_buffer(device));
                         }
                         let (ub_h, ub_v) = {
-                            let base = pool_used * 2;
+                            let base = resample_pool_used * 2;
                             (base, base + 1)
                         };
                         self.resample.record(
@@ -1050,7 +1051,7 @@ impl ModifierPipeline {
                                 tex_len: mh,
                             },
                         );
-                        pool_used += 1;
+                        resample_pool_used += 1;
                         prev = outs;
                     }
                     PlanItem::Step(_, m) => {
