@@ -2,7 +2,7 @@
 name = "bloomview"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.87"
+rust-version = "1.89"
 authors = ["Marco Todorov"]
 description = "A hardware accelerated media viewer"
 homepage = "https://github.com/nnmarcoo/bloom"
@@ -58,7 +58,7 @@ dicom-pixeldata = { version = "0.9.0", features = ["image", "openjpeg-sys"] }
 ktx2 = "0.4.0"
 basis-universal = "0.3.1"
 dds = "0.2.0"
-zip = { version = "8.1.0", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 zstd = { version = "0.13.3", default-features = false }
 xcf-rs = "0.5.0"
 fitsio-pure = "0.31.1"
@@ -114,3 +114,7 @@ codegen-units = 1
 lto = true
 opt-level = 3
 strip = true
+
+[lints.clippy]
+# rust-version 1.89 enables this; the chunks_exact loops predate as_chunks.
+chunks_exact_to_as_chunks = "allow"

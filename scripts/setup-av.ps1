@@ -8,14 +8,14 @@ $BinDir     = Join-Path $FfmpegDir "bin"
 
 $LlvmDir    = Join-Path $VendorDir "llvm"
 
-$FfmpegUrl  = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip"
+$FfmpegUrl  = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-gpl-shared-9.1.zip"
 $LibclangWheelUrl = "https://files.pythonhosted.org/packages/py2.py3/l/libclang/libclang-18.1.1-py2.py3-none-win_amd64.whl"
 
 if (Test-Path (Join-Path $FfmpegDir "include\libavformat\avformat.h")) {
     Write-Host "FFmpeg already present at vendor/ffmpeg - skipping download."
 } else {
     $Zip = Join-Path $env:TEMP "bloom-ffmpeg.zip"
-    Write-Host "Downloading FFmpeg from BtbN/FFmpeg-Builds..."
+    Write-Host "Downloading FFmpeg from FFmpeg-Builds/FFmpeg-Builds..."
     Invoke-WebRequest -Uri $FfmpegUrl -OutFile $Zip
 
     Write-Host "Extracting to vendor/ffmpeg..."
@@ -23,7 +23,7 @@ if (Test-Path (Join-Path $FfmpegDir "include\libavformat\avformat.h")) {
     if (Test-Path $Tmp) { Remove-Item -Recurse -Force $Tmp }
     Expand-Archive -Path $Zip -DestinationPath $Tmp
 
-    $Extracted = (Get-ChildItem -Directory $Tmp -Filter "ffmpeg-n9.0*").FullName
+    $Extracted = (Get-ChildItem -Directory $Tmp -Filter "ffmpeg-n9.1*").FullName
     New-Item -ItemType Directory -Force -Path $FfmpegDir | Out-Null
     Copy-Item -Recurse -Force (Join-Path $Extracted "include") $FfmpegDir
     Copy-Item -Recurse -Force (Join-Path $Extracted "lib")     $FfmpegDir
