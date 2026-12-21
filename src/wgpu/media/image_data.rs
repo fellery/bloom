@@ -16,7 +16,9 @@
 //! empty primary. Values are physical (BSCALE and BZERO applied) and BLANK
 //! pixels come back as NaN, so they stay out of the min/max stretch and draw
 //! black. Only a flat image gets a stand-in range: a valid BSCALE can make
-//! the whole span smaller than any fixed floor.
+//! the whole span smaller than any fixed floor. FITS stores its bottom row
+//! first, and every astronomy viewer draws it at the bottom, so rows are
+//! reversed into this buffer's top-down order.
 
 use std::fs::File;
 use std::io::{BufReader, Error};
@@ -735,6 +737,11 @@ impl ImageData {
         let floats: Vec<f32> = fits
             .read_physical(&Region::Plane(0), Blank::Nan)
             .map_err(fits_error)?;
+        if width == 0 || floats.len() != width as usize * height as usize {
+            return Err(ImageError::IoError(Error::other(
+                "FITS plane does not match its dimensions",
+            )));
+        }
 
         let (mut min, mut max) = (f32::MAX, f32::MIN);
         for &v in &floats {
@@ -746,9 +753,11 @@ impl ImageData {
         let range = if max > min { max - min } else { 1.0 };
 
         let mut pixels = Vec::with_capacity(floats.len() * 4);
-        for &v in &floats {
-            let byte = ((v - min) / range * 255.0) as u8;
-            pixels.extend_from_slice(&[byte, byte, byte, 255]);
+        for row in floats.chunks_exact(width as usize).rev() {
+            for &v in row {
+                let byte = ((v - min) / range * 255.0) as u8;
+                pixels.extend_from_slice(&[byte, byte, byte, 255]);
+            }
         }
 
         Ok(Self::new(pixels, width, height))
@@ -987,13 +996,13 @@ mod tests {
         assert_eq!(*img.pixels_snapshot(), pixels);
     }
 
-    fn fits_i16_row(values: &[i16], blank: Option<i16>) -> Vec<u8> {
+    fn fits_i16(width: usize, values: &[i16], blank: Option<i16>) -> Vec<u8> {
         let mut cards = vec![
             format!("SIMPLE  = {:>20}", "T"),
             format!("BITPIX  = {:>20}", 16),
             format!("NAXIS   = {:>20}", 2),
-            format!("NAXIS1  = {:>20}", values.len()),
-            format!("NAXIS2  = {:>20}", 1),
+            format!("NAXIS1  = {:>20}", width),
+            format!("NAXIS2  = {:>20}", values.len() / width),
         ];
         if let Some(b) = blank {
             cards.push(format!("BLANK   = {b:>20}"));
@@ -1022,15 +1031,26 @@ mod tests {
 
     #[test]
     fn fits_blank_pixels_stay_out_of_the_stretch() {
-        let bytes = fits_i16_row(&[1000, 1020, 1040, -32768], Some(-32768));
+        let bytes = fits_i16(4, &[1000, 1020, 1040, -32768], Some(-32768));
         let greys = fits_greys("bloom-test-blank.fits", &bytes);
         assert_eq!(greys, vec![0, 127, 255, 0]);
     }
 
     #[test]
+    fn fits_rows_are_drawn_bottom_up() {
+        let bytes = fits_i16(2, &[0, 0, 100, 100], None);
+        let greys = fits_greys("bloom-test-rows.fits", &bytes);
+        assert_eq!(
+            greys,
+            vec![255, 255, 0, 0],
+            "the file's first row belongs at the bottom"
+        );
+    }
+
+    #[test]
     fn a_fits_fz_file_opens_as_fits() {
         let path = std::env::temp_dir().join("bloom-test-compressed.fits.fz");
-        std::fs::write(&path, fits_i16_row(&[0, 10], None)).unwrap();
+        std::fs::write(&path, fits_i16(2, &[0, 10], None)).unwrap();
         let result = ImageData::load_media_inner(&path);
         let _ = std::fs::remove_file(&path);
         let Ok(MediaData::Image(img)) = result else {
