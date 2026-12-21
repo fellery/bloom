@@ -65,7 +65,7 @@ use iced::{
 use crate::{
     modifiers::Modifier,
     modifiers::plan::{
-        ImageSpec, chain_doc_offset, chain_output_spec, infer_specs, plan_modifiers,
+        ImageSpec, chain_kept_origin, chain_output_spec, infer_specs, plan_modifiers,
     },
     wgpu::{
         error::ViewError,
@@ -490,7 +490,7 @@ impl ViewPipeline {
         let source_spec = ImageSpec::new(source.full_width, source.full_height);
         let plan = plan_modifiers(modifiers);
         let doc = chain_output_spec(source_spec, &plan);
-        let doc_offset = chain_doc_offset(&infer_specs(source_spec, &plan), &plan);
+        let doc_offset = chain_kept_origin(&infer_specs(source_spec, &plan), &plan);
         let doc_changed = doc_changed(
             self.modifier_pipeline
                 .as_ref()

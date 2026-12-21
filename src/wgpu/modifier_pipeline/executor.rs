@@ -143,7 +143,7 @@ fn pr_with_roi(
 /// it alone, since resizing changes the document's size without changing which
 /// source pixels it stands for. to_doc divides by this, so folding a crop's
 /// extent into the resize ratio squeezes the texture.
-fn chain_kept_extent(
+pub(super) fn chain_kept_extent(
     specs: &[crate::modifiers::plan::StageSpec],
     plan: &[PlanItem],
     src: (u32, u32),
@@ -353,7 +353,7 @@ impl ModifierPipeline {
         // describe the chain, not what happened to be on screen, and the
         // all-tiles-culled return below would otherwise leave them stale.
         self.doc_size = (doc_spec.w, doc_spec.h);
-        self.doc_offset = chain_doc_offset(&specs, plan);
+        self.doc_offset = chain_kept_origin(&specs, plan);
         self.doc_kept = chain_kept_extent(&specs, plan, (source.full_width, source.full_height));
 
         let n_tiles = source.tiles.len();
