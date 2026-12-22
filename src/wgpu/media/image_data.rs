@@ -20,6 +20,13 @@
 //! rawler's develop both return sensor-oriented pixels, so a portrait photo
 //! showed on its side. JPEG XL and HEIF decoders already apply it themselves.
 //!
+//! A KTX2 level with no Vulkan format holds raw UASTC blocks. They are
+//! transcoded to BC7 and decoded like a DDS, because basis-universal's own
+//! RGBA32 path sizes its buffer in blocks and writes past it. BasisLZ
+//! (ETC1S) needs codebooks that crate cannot be given, so it is refused by
+//! name. SVG is rendered premultiplied and divided back out to straight
+//! alpha like every other loader.
+//!
 //! FITS is read for its first image HDU, not its primary, because a
 //! tile-compressed file (.fits.fz) keeps the image in an extension behind an
 //! empty primary. Values are physical (BSCALE and BZERO applied) and BLANK
@@ -38,7 +45,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use basis_universal::transcoding::{
-    DecodeFlags, TranscodeParameters, Transcoder, TranscoderTextureFormat,
+    DecodeFlags, LowLevelUastcTranscoder, SliceParametersUastc, TranscoderBlockFormat,
 };
 use bytemuck::cast_slice;
 use dds::{ColorFormat, Decoder as DdsDecoder, ImageViewMut};
@@ -570,30 +577,10 @@ impl ImageData {
             .next()
             .ok_or_else(|| ImageError::IoError(Error::other("KTX2 has no mip levels")))?;
 
-        let is_basis = header.supercompression_scheme == Some(SupercompressionScheme::BasisLZ)
-            || header.format.is_none();
-        if is_basis {
-            let basis_data = level.data.to_vec();
-            let mut transcoder = Transcoder::new();
-            transcoder.prepare_transcoding(&basis_data).map_err(|_| {
-                ImageError::IoError(Error::other("KTX2 prepare_transcoding failed"))
-            })?;
-            let desc = transcoder
-                .image_level_description(&basis_data, 0, 0)
-                .ok_or_else(|| {
-                    ImageError::IoError(Error::other("KTX2 no image level description"))
-                })?;
-            let params = TranscodeParameters {
-                image_index: 0,
-                level_index: 0,
-                decode_flags: Some(DecodeFlags::HIGH_QUALITY),
-                output_row_pitch_in_blocks_or_pixels: None,
-                output_rows_in_pixels: None,
-            };
-            let pixels = transcoder
-                .transcode_image_level(&basis_data, TranscoderTextureFormat::RGBA32, params)
-                .map_err(|e| ImageError::IoError(Error::other(format!("{e:?}"))))?;
-            return Ok(Self::new(pixels, desc.original_width, desc.original_height));
+        if header.supercompression_scheme == Some(SupercompressionScheme::BasisLZ) {
+            return Err(ImageError::IoError(Error::other(
+                "KTX2 with BasisLZ (ETC1S) compression is not supported",
+            )));
         }
 
         let raw: Vec<u8> = match header.supercompression_scheme {
@@ -603,9 +590,40 @@ impl ImageData {
             _ => level.data.to_vec(),
         };
 
-        let fmt = header
-            .format
-            .ok_or_else(|| ImageError::IoError(Error::other("KTX2: missing format field")))?;
+        let Some(fmt) = header.format else {
+            let params = SliceParametersUastc {
+                num_blocks_x: width.div_ceil(4),
+                num_blocks_y: height.div_ceil(4),
+                has_alpha: true,
+                original_width: width,
+                original_height: height,
+            };
+            let bc7 = LowLevelUastcTranscoder::new()
+                .transcode_slice(
+                    &raw,
+                    params,
+                    DecodeFlags::HIGH_QUALITY,
+                    TranscoderBlockFormat::BC7,
+                )
+                .map_err(|e| ImageError::IoError(Error::other(format!("KTX2 UASTC: {e:?}"))))?;
+            let size = dds::Size::new(width, height);
+            let mut pixels = vec![
+                0u8;
+                ColorFormat::RGBA_U8.buffer_size(size).ok_or_else(|| {
+                    ImageError::IoError(Error::other("KTX2 dimensions overflow"))
+                })?
+            ];
+            let view = ImageViewMut::new(&mut pixels, size, ColorFormat::RGBA_U8)
+                .ok_or_else(|| ImageError::IoError(Error::other("KTX2 buffer size mismatch")))?;
+            dds::decode(
+                &mut bc7.as_slice(),
+                view,
+                dds::Format::BC7_UNORM,
+                &Default::default(),
+            )
+            .map_err(|e| ImageError::IoError(Error::other(e)))?;
+            return Ok(Self::new(pixels, width, height));
+        };
         let pixels: Vec<u8> = match fmt {
             f if f == Format::R8G8B8A8_UNORM || f == Format::R8G8B8A8_SRGB => raw,
             f if f == Format::B8G8R8A8_UNORM || f == Format::B8G8R8A8_SRGB => raw
@@ -1276,5 +1294,82 @@ mod tests {
             "a bare % is a page-number template to Ghostscript: {args:?}"
         );
         assert_eq!(args.last().map(|a| a.as_os_str()), Some(input.as_os_str()));
+    }
+
+    fn uastc_blocks(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
+        use basis_universal::BasisTextureFormat;
+        use basis_universal::encoding::{Compressor, CompressorParams};
+        let mut params = CompressorParams::new();
+        params.set_basis_format(BasisTextureFormat::UASTC4x4);
+        params.source_image_mut(0).init(rgba, width, height, 4);
+        let mut compressor = Compressor::default();
+        unsafe {
+            assert!(compressor.init(&params));
+            compressor.process().expect("encode");
+        }
+        let file = compressor.basis_file();
+        let blocks = (width.div_ceil(4) * height.div_ceil(4) * 16) as usize;
+        file[file.len() - blocks..].to_vec()
+    }
+
+    fn ktx2(width: u32, height: u32, scheme: u32, level: &[u8]) -> Vec<u8> {
+        let mut out = vec![
+            0xAB, 0x4B, 0x54, 0x58, 0x20, 0x32, 0x30, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A,
+        ];
+        let dfd_offset = 80 + 24u32;
+        let level_offset = dfd_offset as u64 + 4;
+        for v in [0, 1, width, height, 0, 0, 1, 1, scheme, dfd_offset, 4, 0, 0] {
+            out.extend_from_slice(&u32::to_le_bytes(v));
+        }
+        for v in [
+            0u64,
+            0,
+            level_offset,
+            level.len() as u64,
+            level.len() as u64,
+        ] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&4u32.to_le_bytes());
+        out.extend_from_slice(level);
+        out
+    }
+
+    #[test]
+    fn a_uastc_ktx2_decodes_to_its_colors() {
+        let mut rgba = Vec::new();
+        for _ in 0..4 {
+            for x in 0..8 {
+                rgba.extend_from_slice(if x < 4 {
+                    &[255, 0, 0, 255]
+                } else {
+                    &[0, 0, 255, 255]
+                });
+            }
+        }
+        let path = std::env::temp_dir().join("bloom_uastc.ktx2");
+        std::fs::write(&path, ktx2(8, 4, 0, &uastc_blocks(&rgba, 8, 4))).unwrap();
+        let img = ImageData::load_ktx2(&path);
+        let _ = std::fs::remove_file(&path);
+        let img = img.expect("a UASTC KTX2 should load");
+        assert_eq!((img.width, img.height), (8, 4));
+        let px = img.pixels_snapshot();
+        let close = |at: usize, want: [u8; 4]| {
+            px[at..at + 4]
+                .iter()
+                .zip(want)
+                .all(|(&a, b)| a.abs_diff(b) <= 8)
+        };
+        assert!(close(0, [255, 0, 0, 255]), "left is {:?}", &px[0..4]);
+        assert!(close(7 * 4, [0, 0, 255, 255]), "right is {:?}", &px[28..32]);
+    }
+
+    #[test]
+    fn an_etc1s_ktx2_says_what_is_unsupported() {
+        let path = std::env::temp_dir().join("bloom_etc1s.ktx2");
+        std::fs::write(&path, ktx2(4, 4, 1, &[0; 16])).unwrap();
+        let err = ImageData::load_ktx2(&path).expect_err("BasisLZ is not decodable");
+        let _ = std::fs::remove_file(&path);
+        assert!(err.to_string().contains("BasisLZ"), "{err}");
     }
 }
