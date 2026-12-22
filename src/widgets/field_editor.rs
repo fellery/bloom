@@ -18,8 +18,8 @@ use iced::keyboard::{self, Key};
 use iced::mouse;
 use iced::widget::text_input;
 use iced::{
-    Background, Border, Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Renderer,
-    Size, Theme,
+    Background, Border, Color, Element, Event, Length, Pixels, Point, Rectangle, Renderer, Size,
+    Theme,
 };
 
 const EDITOR_ID: &str = "field_editor";
@@ -36,6 +36,7 @@ pub fn input<'a>(buffer: &str, text_size: f32) -> Element<'a, Op, Theme, Rendere
         .on_input(Op::Input)
         .on_submit(Op::Submit)
         .size(text_size)
+        .font(crate::styles::MONO)
         .padding(0)
         .width(Length::Fill)
         .align_x(Horizontal::Center)
@@ -271,7 +272,7 @@ pub fn draw_centered_text(
             bounds: Size::new(bounds.width, bounds.height),
             size: Pixels(text_size),
             line_height: text::LineHeight::default(),
-            font: Font::DEFAULT,
+            font: crate::styles::MONO,
             align_x: Horizontal::Center.into(),
             align_y: Vertical::Center,
             shaping: text::Shaping::Basic,

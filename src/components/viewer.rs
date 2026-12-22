@@ -15,7 +15,7 @@ use std::path::Path;
 
 use iced::{
     Center, Element, Length, Point, Theme,
-    widget::{column, container, shader, stack, text},
+    widget::{Space, column, container, shader, stack, text},
 };
 
 use crate::{
@@ -25,7 +25,7 @@ use crate::{
     gallery::Gallery,
     keybinds::Keymap,
     modifiers::{MediaTiming, Modifier, ViewCtx, kinds::Text},
-    styles::{PAD, spinner_bg_style},
+    styles::{HAIRLINE, PAD, panel_divider_style, spinner_bg_style},
     wgpu::view_program::{Histogram, ViewProgram},
     widgets::{
         context_menu::ContextMenu,
@@ -60,6 +60,14 @@ pub struct ViewerCtx<'a> {
     pub timing: Option<MediaTiming>,
     #[cfg(feature = "av")]
     pub video_panel: Option<info_panel::VideoPanel<'a>>,
+}
+
+fn vertical_hairline<'a>() -> Element<'a, Message> {
+    container(Space::new())
+        .width(Length::Fixed(HAIRLINE))
+        .height(Length::Fill)
+        .style(panel_divider_style)
+        .into()
 }
 
 pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
@@ -215,9 +223,11 @@ pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
             #[cfg(feature = "av")]
             ctx.video_panel,
         ));
+        content = content.push(vertical_hairline());
     }
     content = content.push(viewer_with_menu);
     if ctx.show_edit {
+        content = content.push(vertical_hairline());
         content = content.push(edit_panel::view(
             ctx.selected_tool,
             ctx.keymap,

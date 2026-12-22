@@ -6,7 +6,7 @@ use std::time::Duration;
 use iced::alignment::Vertical;
 use iced::widget::tooltip::Position;
 use iced::widget::{container, row, text};
-use iced::{Element, Font, Length};
+use iced::{Element, Length};
 
 use crate::app::{EditMsg, Message, TransportMsg};
 use crate::keybinds::{Action, Keymap};
@@ -108,7 +108,7 @@ pub fn view<'a>(
         .map(|(ts, dur)| format!("{} – {}", format_duration(ts), format_duration(dur)))
         .unwrap_or_default();
 
-    let label_widget = container(text(label).size(12).font(Font::MONOSPACE))
+    let label_widget = container(text(label).size(11).font(crate::styles::MONO))
         .padding([2.0, PAD])
         .style(|theme: &iced::Theme| {
             let palette = theme.extended_palette();

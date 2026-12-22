@@ -8,9 +8,9 @@ use std::hash::Hash;
 use std::time::Duration;
 
 use iced::Element;
+use iced::Length;
 use iced::alignment::Horizontal;
 use iced::widget::{column, text};
-use iced::{Font, Length};
 
 use crate::app::{EditMsg, Message};
 use crate::modifiers::{MediaTiming, ModifierImpl, ModifierParam, ViewCtx};
@@ -90,7 +90,7 @@ fn readout<'a>(start: Duration, end: Duration, timing: MediaTiming) -> Element<'
     };
     text(label)
         .size(9)
-        .font(Font::MONOSPACE)
+        .font(crate::styles::MONO)
         .width(Length::Fill)
         .align_x(Horizontal::Center)
         .into()

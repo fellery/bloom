@@ -17,8 +17,7 @@ use iced::advanced::{Clipboard, Layout, Shell, Widget};
 use iced::alignment::{Horizontal, Vertical};
 use iced::mouse;
 use iced::{
-    Background, Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Renderer, Size,
-    Theme,
+    Background, Color, Element, Event, Length, Pixels, Point, Rectangle, Renderer, Size, Theme,
 };
 
 use crate::styles::radius;
@@ -273,7 +272,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Histogram {
         let label_rects = Self::label_rects(&bounds);
 
         let palette = theme.extended_palette();
-        let bg = palette.background.weak.color;
+        let bg = palette.background.base.color;
         let is_dark = palette.is_dark;
 
         renderer.fill_quad(
@@ -388,7 +387,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Histogram {
                     bounds: Size::new(TT_W - TT_PAD * 2.0, TT_LINE_H),
                     size: Pixels(TEXT_SIZE),
                     line_height: text::LineHeight::default(),
-                    font: Font::MONOSPACE,
+                    font: crate::styles::MONO,
                     align_x: Horizontal::Center.into(),
                     align_y: Vertical::Center,
                     shaping: text::Shaping::Basic,
@@ -416,7 +415,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Histogram {
                         bounds: Size::new(TT_W / 2.0 - TT_PAD, TT_LINE_H),
                         size: Pixels(TEXT_SIZE),
                         line_height: text::LineHeight::default(),
-                        font: Font::MONOSPACE,
+                        font: crate::styles::MONO,
                         align_x: Horizontal::Left.into(),
                         align_y: Vertical::Center,
                         shaping: text::Shaping::Basic,
@@ -432,7 +431,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Histogram {
                         bounds: Size::new(TT_W / 2.0 - TT_PAD, TT_LINE_H),
                         size: Pixels(TEXT_SIZE),
                         line_height: text::LineHeight::default(),
-                        font: Font::MONOSPACE,
+                        font: crate::styles::MONO,
                         align_x: Horizontal::Right.into(),
                         align_y: Vertical::Center,
                         shaping: text::Shaping::Basic,
@@ -500,7 +499,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Histogram {
                     bounds: Size::new(chip.width, chip.height),
                     size: Pixels(TEXT_SIZE),
                     line_height: text::LineHeight::default(),
-                    font: Font::MONOSPACE,
+                    font: crate::styles::MONO,
                     align_x: Horizontal::Center.into(),
                     align_y: Vertical::Center,
                     shaping: text::Shaping::Basic,

@@ -17,7 +17,7 @@ use crate::app::Message;
 use crate::keybinds::{Action, Keymap};
 use crate::styles::{
     BUTTON_SIZE, PAD, TOOLTIP_DELAY, icon_button_active_style, icon_button_style,
-    key_chip_container_style, plain_icon_button_style, svg_style, tooltip_style,
+    key_chip_container_style, plain_icon_button_style, svg_inverse_style, svg_style, tooltip_style,
 };
 
 pub fn format_duration(d: Duration) -> String {
@@ -45,7 +45,7 @@ pub fn svg_button<'a>(icon: &'static [u8], msg: Message) -> Element<'a, Message>
 pub fn svg_button_active<'a>(icon: &'static [u8], msg: Message) -> Element<'a, Message> {
     button(
         svg(Handle::from_memory(icon))
-            .style(svg_style)
+            .style(svg_inverse_style)
             .width(Length::Fixed(BUTTON_SIZE))
             .height(Length::Fixed(BUTTON_SIZE)),
     )

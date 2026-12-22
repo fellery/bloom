@@ -83,6 +83,8 @@ fn main() -> iced::Result {
         ..Default::default()
     })
     .centered()
+    .font(styles::FONTS[0])
+    .font(styles::FONTS[1])
     .theme(App::theme)
     .subscription(App::subscription)
     .scale_factor(App::scale_factor)

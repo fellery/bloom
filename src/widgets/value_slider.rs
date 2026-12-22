@@ -516,7 +516,7 @@ where
                 );
 
                 let label = self.fmt.render(self.value);
-                let pill_w = label.chars().count() as f32 * self.text_size * 0.62 + 8.0;
+                let pill_w = label.chars().count() as f32 * self.text_size * 0.7 + 8.0;
                 let pill_h = self.text_size + 4.0;
                 renderer.fill_quad(
                     Quad {

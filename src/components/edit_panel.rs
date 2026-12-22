@@ -8,7 +8,7 @@ use crate::app::{EditMsg, Message, Tool};
 use crate::components::modifier_stack;
 use crate::keybinds::{Action, Keymap};
 use crate::modifiers::{Modifier, ViewCtx};
-use crate::styles::{EDIT_PANEL_WIDTH, PAD, bar_style, panel_divider_style};
+use crate::styles::{EDIT_PANEL_WIDTH, HAIRLINE, PAD, bar_style, panel_divider_style};
 use crate::ui::{svg_button_active, svg_button_plain, with_tooltip_key};
 
 fn tool_button<'a>(icon: &'static [u8], tool: Tool, selected_tool: &Tool) -> Element<'a, Message> {
@@ -87,7 +87,7 @@ pub fn view<'a>(
     .height(Length::Fill);
 
     let divider = container(Space::new())
-        .width(Length::Fixed(2.0))
+        .width(Length::Fixed(HAIRLINE))
         .height(Length::Fill)
         .style(panel_divider_style);
 

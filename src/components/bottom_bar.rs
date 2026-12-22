@@ -11,7 +11,8 @@ use iced::{Border, Element, Length};
 use crate::app::Message;
 use crate::keybinds::{Action, Keymap};
 use crate::styles::{
-    BAR_HEIGHT, BUTTON_SIZE, PAD, bar_style, icon_button_style, panel_divider_style, svg_style,
+    BAR_HEIGHT, BUTTON_SIZE, HAIRLINE, PAD, bar_style, icon_button_style, panel_divider_style,
+    svg_style,
 };
 use crate::ui::{svg_button, svg_button_toggle, with_tooltip, with_tooltip_key};
 use crate::widgets::menu::{menu_item, menu_item_enabled, menu_separator, styled_menu};
@@ -207,7 +208,7 @@ pub fn view<'a>(
         .clip(true)
         .into()
     } else {
-        container(Space::new().height(Length::Fixed(2.0)))
+        container(Space::new().height(Length::Fixed(HAIRLINE)))
             .width(Length::Fill)
             .style(panel_divider_style)
             .into()

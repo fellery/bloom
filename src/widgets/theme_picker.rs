@@ -6,7 +6,7 @@ use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Background, Border, Color, Element, Length, Renderer, Theme};
 
-use crate::config::ALL_THEMES;
+use crate::config::all_themes;
 use crate::styles::{
     DROPDOWN_ITEM_PADDING_H, DROPDOWN_PADDING, DROPDOWN_ROW_HEIGHT, DROPDOWN_SCROLLBAR_GUTTER,
     DROPDOWN_SCROLLBAR_WIDTH, DROPDOWN_TEXT_SIZE, radius,
@@ -107,7 +107,7 @@ fn theme_list<'a, Message: Clone + 'a>(
 ) -> Element<'a, Message, Theme, Renderer> {
     let mut col = column![].width(Length::Fill);
 
-    for t in ALL_THEMES.iter() {
+    for t in all_themes().iter() {
         let is_selected = *t == selected;
         let theme_for_row = t.clone();
         let label = t.to_string();

@@ -180,7 +180,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for ModifierPicker<Message
                 bounds: Size::new(bounds.width, bounds.height),
                 size: SEARCH_TEXT_SIZE.into(),
                 line_height: text::LineHeight::default(),
-                font: renderer.default_font(),
+                font: crate::styles::MONO,
                 align_x: text::Alignment::Center,
                 align_y: Vertical::Center,
                 shaping: text::Shaping::Basic,

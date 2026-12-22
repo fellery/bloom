@@ -25,7 +25,7 @@ Bloom is a fast, lightweight media viewer with GPU-accelerated rendering and a w
 - **Export:** PNG, JPEG, or WebP for stills, GIF or APNG for animations, and MP4, MKV, or MOV for video, with every modifier applied
 - **Gallery:** browse every image in a folder, and open files by drag and drop or clipboard paste
 - **Info panel:** dimensions, EXIF, RGB histogram, and pixel color under the cursor
-- **Themes:** 22 built-in, including Catppuccin, Tokyo Night, Nord, and Gruvbox
+- **Themes:** 24, from bloom's own gray Bloom Dark and Bloom Light to Catppuccin, Tokyo Night, Nord, and Gruvbox
 - **Customizable keybindings:** rebind any action in preferences
 
 ## Supported Formats

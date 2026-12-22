@@ -19,11 +19,13 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use iced::Theme;
 use serde::{Deserialize, Serialize};
 
 use crate::keybinds::{Keymap, KeymapFile};
+use crate::styles;
 
 pub const UI_SCALE_MIN: f32 = 0.5;
 pub const UI_SCALE_MAX: f32 = 3.0;
@@ -36,30 +38,38 @@ pub const PIXEL_PREVIEW_SIZE_OPTIONS: &[u32] = &[3, 5, 7, 9, 11, 13, 15];
 pub const VOLUME_MAX: f32 = 2.0;
 pub const VOLUME_DEFAULT: f32 = 1.0;
 
-pub const ALL_THEMES: &[Theme] = &[
-    Theme::Light,
-    Theme::Dark,
-    Theme::Dracula,
-    Theme::Nord,
-    Theme::SolarizedLight,
-    Theme::SolarizedDark,
-    Theme::GruvboxLight,
-    Theme::GruvboxDark,
-    Theme::CatppuccinLatte,
-    Theme::CatppuccinFrappe,
-    Theme::CatppuccinMacchiato,
-    Theme::CatppuccinMocha,
-    Theme::TokyoNight,
-    Theme::TokyoNightStorm,
-    Theme::TokyoNightLight,
-    Theme::KanagawaWave,
-    Theme::KanagawaDragon,
-    Theme::KanagawaLotus,
-    Theme::Moonfly,
-    Theme::Nightfly,
-    Theme::Oxocarbon,
-    Theme::Ferra,
-];
+static ALL_THEMES: LazyLock<Vec<Theme>> = LazyLock::new(|| {
+    vec![
+        styles::bloom_dark(),
+        styles::bloom_light(),
+        Theme::Light,
+        Theme::Dark,
+        Theme::Dracula,
+        Theme::Nord,
+        Theme::SolarizedLight,
+        Theme::SolarizedDark,
+        Theme::GruvboxLight,
+        Theme::GruvboxDark,
+        Theme::CatppuccinLatte,
+        Theme::CatppuccinFrappe,
+        Theme::CatppuccinMacchiato,
+        Theme::CatppuccinMocha,
+        Theme::TokyoNight,
+        Theme::TokyoNightStorm,
+        Theme::TokyoNightLight,
+        Theme::KanagawaWave,
+        Theme::KanagawaDragon,
+        Theme::KanagawaLotus,
+        Theme::Moonfly,
+        Theme::Nightfly,
+        Theme::Oxocarbon,
+        Theme::Ferra,
+    ]
+});
+
+pub fn all_themes() -> &'static [Theme] {
+    &ALL_THEMES
+}
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -91,13 +101,13 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            theme: Theme::Dark,
+            theme: styles::bloom_dark(),
             show_info: false,
             show_edit: false,
             show_bottom_bar: true,
             show_checkerboard: false,
             show_pixel_grid: false,
-            rounded: true,
+            rounded: false,
             decorations: true,
             always_on_top: false,
             autoplay: true,
@@ -132,7 +142,7 @@ struct ConfigFile {
     show_checkerboard: bool,
     #[serde(default)]
     show_pixel_grid: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     rounded: bool,
     #[serde(default = "default_true")]
     decorations: bool,
@@ -167,7 +177,7 @@ struct ConfigFile {
 }
 
 fn default_theme() -> String {
-    Theme::Dark.to_string()
+    styles::bloom_dark().to_string()
 }
 
 fn default_true() -> bool {
@@ -254,11 +264,11 @@ impl From<ConfigFile> for Config {
 }
 
 fn theme_from_str(s: &str) -> Theme {
-    ALL_THEMES
+    all_themes()
         .iter()
         .find(|t| t.to_string() == s)
         .cloned()
-        .unwrap_or(Theme::Dark)
+        .unwrap_or_else(styles::bloom_dark)
 }
 
 fn config_path() -> Option<PathBuf> {
@@ -397,12 +407,26 @@ mod tests {
     }
 
     #[test]
+    fn the_custom_themes_survive_a_save_and_load() {
+        for theme in [styles::bloom_dark(), styles::bloom_light()] {
+            let path = scratch("custom-theme", "");
+            let config = Config {
+                theme: theme.clone(),
+                ..Config::default()
+            };
+            config.save_to(&path);
+            assert_eq!(Config::load_from(&path).theme, theme);
+            let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        }
+    }
+
+    #[test]
     fn a_missing_field_keeps_every_other_setting() {
         let path = scratch("missing", "theme = \"Nord\"\nshow_info = true\n");
         let config = Config::load_from(&path);
         assert_eq!(config.theme, Theme::Nord);
         assert!(config.show_info);
-        assert!(config.rounded);
+        assert!(!config.rounded);
         assert_eq!(config.load_warning, None);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
@@ -427,7 +451,7 @@ mod tests {
         let original = "theme = \"Nord\"\nshow_info = [\n";
         let path = scratch("broken", original);
         let config = Config::load_from(&path);
-        assert_eq!(config.theme, Theme::Dark);
+        assert_eq!(config.theme, styles::bloom_dark());
         assert!(config.load_warning.is_some());
         config.save_to(&path);
         let backup = path.with_extension("toml.bak");

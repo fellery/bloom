@@ -21,15 +21,15 @@ use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::svg::Handle;
 use iced::widget::tooltip::Position;
 use iced::widget::{Space, button, column, container, row, scrollable, stack, svg, text};
-use iced::{Color, Element, Font, Length, Padding, Point, Rectangle, Renderer, Theme, mouse};
+use iced::{Color, Element, Length, Padding, Point, Rectangle, Renderer, Theme, mouse};
 
 use crate::app::Message;
 use crate::gallery::Gallery;
 use crate::styles::{
     INFO_CHANNEL_COL_WIDTH, INFO_HEADER_LABEL_SIZE, INFO_HISTOGRAM_HEIGHT, INFO_PANEL_WIDTH,
-    INFO_ROW_FONT_SIZE, INFO_SECTION_GAP, INFO_SECTION_SPACING, PAD, RULE_HEIGHT, bar_style,
-    color_swatch_style, info_section_header_style, muted_text, panel_divider_style,
-    svg_color_style,
+    INFO_ROW_FONT_SIZE, INFO_SECTION_GAP, INFO_SECTION_SPACING, MONO, MONO_MEDIUM, PAD,
+    RULE_HEIGHT, bar_style, color_swatch_style, info_section_header_style, muted_text,
+    panel_divider_style, svg_color_style,
 };
 use crate::ui::{format_duration, with_tooltip_delay};
 use crate::wgpu::view_program::{Histogram as HistogramData, ViewProgram};
@@ -115,7 +115,7 @@ fn section_header(
         text(label)
             .size(INFO_HEADER_LABEL_SIZE)
             .color(header_color)
-            .font(Font::MONOSPACE),
+            .font(MONO_MEDIUM),
         Space::new().width(PAD + 1.0),
         rule,
     ]
@@ -135,11 +135,11 @@ fn row_item<'a>(lbl: &'a str, val: impl ToString, muted: Color) -> Element<'a, M
         text(lbl)
             .size(INFO_ROW_FONT_SIZE)
             .color(muted)
-            .font(Font::MONOSPACE)
+            .font(MONO)
             .width(Length::Fill),
         text(val.to_string())
             .size(INFO_ROW_FONT_SIZE)
-            .font(Font::MONOSPACE)
+            .font(MONO)
             .align_x(Horizontal::Right),
     ]
     .into()
@@ -170,19 +170,15 @@ fn color_row<'a>(rgba: [u8; 4], muted: Color) -> Element<'a, Message> {
         .height(Length::Fill)
         .style(color_swatch_style(color));
     let ch = |v: u8| {
-        container(
-            text(format!("{v}"))
-                .size(INFO_ROW_FONT_SIZE)
-                .font(Font::MONOSPACE),
-        )
-        .width(Length::Fixed(INFO_CHANNEL_COL_WIDTH))
-        .align_x(Horizontal::Right)
+        container(text(format!("{v}")).size(INFO_ROW_FONT_SIZE).font(MONO))
+            .width(Length::Fixed(INFO_CHANNEL_COL_WIDTH))
+            .align_x(Horizontal::Right)
     };
     row![
         text("RGBA")
             .size(INFO_ROW_FONT_SIZE)
             .color(muted)
-            .font(Font::MONOSPACE),
+            .font(MONO),
         Space::new().width(PAD * 2.0),
         swatch,
         ch(r),
@@ -250,10 +246,9 @@ pub fn view<'a>(
     histogram: Option<&'a HistogramData>,
     #[cfg(feature = "av")] video: Option<VideoPanel<'a>>,
 ) -> Element<'a, Message> {
-    let palette = theme.extended_palette();
     let muted = muted_text(theme);
 
-    let header_color = palette.background.base.text;
+    let header_color = muted;
 
     let mut first_section = true;
     let mut push_section = |rows: &mut Vec<Element<'a, Message>>,
