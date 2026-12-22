@@ -4,6 +4,14 @@
 //! authority on how far playback has really got. Between callbacks it
 //! interpolates with wall time and reports whichever is further ahead, so the
 //! position never sits still between two callbacks and never steps backward.
+//!
+//! The decode thread fills the ring ahead of playback. While paused it drops
+//! what does not fit rather than wait, so stepping frames still works, and
+//! marks the clock dropped; resuming then re-seeks, because the clock counts
+//! only samples played and the discarded stretch would otherwise put the sound
+//! ahead of the picture for good. A stream error marks the clock failed: the
+//! callback never runs again, so nothing will drain the ring, and the decode
+//! thread must stop waiting for room in it.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -28,6 +36,8 @@ pub struct AudioClock {
     origin: Instant,
     last_advance_us: AtomicU64,
     last_pos_us: AtomicU64,
+    dropped: AtomicBool,
+    failed: AtomicBool,
 }
 
 impl AudioClock {
@@ -58,7 +68,7 @@ impl AudioClock {
             .store(self.origin.elapsed().as_micros() as u64, Ordering::Relaxed);
     }
 
-    fn play(&self) {
+    pub(crate) fn play(&self) {
         self.mark_advanced();
         self.playing.store(true, Ordering::Relaxed);
     }
@@ -81,6 +91,22 @@ impl AudioClock {
 
     pub fn clear_pending(&self) -> bool {
         self.clear.load(Ordering::Acquire)
+    }
+
+    pub fn mark_dropped(&self) {
+        self.dropped.store(true, Ordering::Relaxed);
+    }
+
+    pub fn take_dropped(&self) -> bool {
+        self.dropped.swap(false, Ordering::Relaxed)
+    }
+
+    pub fn mark_failed(&self) {
+        self.failed.store(true, Ordering::Release);
+    }
+
+    pub fn is_failed(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
     }
 
     pub fn is_playing(&self) -> bool {
@@ -141,8 +167,11 @@ impl AudioOutput {
             origin: Instant::now(),
             last_advance_us: AtomicU64::new(0),
             last_pos_us: AtomicU64::new(0),
+            dropped: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
         });
         let cb_clock = Arc::clone(&clock);
+        let err_clock = Arc::clone(&clock);
 
         let stream = device
             .build_output_stream(
@@ -171,7 +200,10 @@ impl AudioOutput {
                         cb_clock.mark_advanced();
                     }
                 },
-                |e| eprintln!("audio stream error: {e}"),
+                move |e| {
+                    eprintln!("audio stream error: {e}");
+                    err_clock.mark_failed();
+                },
                 None,
             )
             .map_err(err)?;
@@ -208,6 +240,10 @@ impl AudioOutput {
         self.clock.seek_reset(target);
     }
 
+    pub fn take_dropped(&self) -> bool {
+        self.clock.take_dropped()
+    }
+
     pub fn set_base(&self, target: Duration) {
         self.clock.set_base(target);
     }
@@ -215,4 +251,35 @@ impl AudioOutput {
     pub fn set_volume(&self, volume: f32) {
         self.clock.set_volume(volume);
     }
+}
+
+#[cfg(test)]
+pub(crate) fn detached_params(
+    sample_rate: u32,
+    channels: u16,
+    capacity: usize,
+) -> (AudioParams, ringbuf::HeapCons<f32>) {
+    let (producer, consumer) = HeapRb::<f32>::new(capacity).split();
+    let clock = Arc::new(AudioClock {
+        sample_rate,
+        playing: AtomicBool::new(false),
+        samples_played: AtomicU64::new(0),
+        base_us: AtomicU64::new(0),
+        clear: AtomicBool::new(false),
+        volume: AtomicU32::new(1.0f32.to_bits()),
+        origin: Instant::now(),
+        last_advance_us: AtomicU64::new(0),
+        last_pos_us: AtomicU64::new(0),
+        dropped: AtomicBool::new(false),
+        failed: AtomicBool::new(false),
+    });
+    (
+        AudioParams {
+            producer,
+            clock,
+            sample_rate,
+            channels,
+        },
+        consumer,
+    )
 }

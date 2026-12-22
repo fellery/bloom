@@ -274,7 +274,8 @@ impl VideoState {
 
     pub fn play(&mut self) {
         if self.audio.is_some() {
-            if self.stepped {
+            let dropped = self.audio.as_ref().is_some_and(|a| a.take_dropped());
+            if self.stepped || dropped {
                 self.stepped = false;
                 self.seek(self.position, true);
             }
@@ -810,7 +811,11 @@ fn push_audio(
         let pushed = params.producer.push_slice(samples);
         samples = &samples[pushed..];
         if !samples.is_empty() {
+            if params.clock.is_failed() {
+                break;
+            }
             if !params.clock.is_playing() {
+                params.clock.mark_dropped();
                 break;
             }
             std::thread::sleep(Duration::from_millis(2));
@@ -924,7 +929,10 @@ fn run_decode(
             if let Some(params) = &audio {
                 params.clock.request_clear();
                 let deadline = Instant::now() + Duration::from_millis(50);
-                while params.clock.clear_pending() && Instant::now() < deadline {
+                while params.clock.clear_pending()
+                    && !params.clock.is_failed()
+                    && Instant::now() < deadline
+                {
                     std::thread::sleep(Duration::from_millis(1));
                 }
             }
@@ -1428,6 +1436,46 @@ mod tests {
         assert!(
             playing.is_ended(),
             "playback must end once the decode thread has exited"
+        );
+    }
+
+    fn full_ring() -> (AudioParams, ringbuf::HeapCons<f32>) {
+        let (mut params, consumer) = super::super::audio::detached_params(48_000, 2, 64);
+        params.producer.push_slice(&[0.0; 64]);
+        (params, consumer)
+    }
+
+    fn push_within(mut params: AudioParams, limit: Duration) -> Option<AudioParams> {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        std::thread::spawn(move || {
+            let (_cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<VideoCommand>();
+            push_audio(&mut params, &cmd_rx, &[0.5; 32]);
+            let _ = tx.send(params);
+        });
+        rx.recv_timeout(limit).ok()
+    }
+
+    #[test]
+    fn audio_dropped_while_paused_is_remembered_for_resync() {
+        let (params, _consumer) = full_ring();
+        let params = push_within(params, Duration::from_secs(2)).expect("paused push returns");
+        assert!(
+            params.clock.take_dropped(),
+            "audio discarded while paused must be recorded, or resuming plays the \
+             sound ahead of the picture by however much was thrown away"
+        );
+        assert!(!params.clock.take_dropped(), "taking the flag clears it");
+    }
+
+    #[test]
+    fn a_lost_audio_device_does_not_stall_decoding() {
+        let (params, _consumer) = full_ring();
+        params.clock.play();
+        params.clock.mark_failed();
+        assert!(
+            push_within(params, Duration::from_secs(2)).is_some(),
+            "with the audio device gone nothing drains the ring, so waiting for room \
+             blocks the decode thread and freezes the picture"
         );
     }
 }
