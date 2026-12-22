@@ -129,7 +129,7 @@ pub fn capture_key(
             | key::Code::SuperLeft
             | key::Code::SuperRight
     );
-    if is_modifier {
+    if is_modifier || !crate::keybinds::is_bindable(code) {
         return None;
     }
     if code == key::Code::Escape {

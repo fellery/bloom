@@ -4,7 +4,13 @@
 //! chord to action, so rebinding never touches the code that performs one.
 //!
 //! Bindings serialize as text rather than key codes, so a config file stays
-//! readable and portable across layouts.
+//! readable and portable across layouts. Only keys in CODE_NAMES can be
+//! bound: any other key saved as "Unknown" and was lost on the next launch.
+//!
+//! Loading applies the user's own bindings first, and a default fills in only
+//! when its key is still free. Defaults for actions added after the file was
+//! written used to land on keys the user had already taken, and which of the
+//! two fired then depended on HashMap order.
 
 use std::collections::HashMap;
 
@@ -390,6 +396,58 @@ const CODE_NAMES: &[(key::Code, &str)] = &[
     (key::Code::Period, "Period"),
     (key::Code::Slash, "Slash"),
     (key::Code::Backquote, "Backquote"),
+    (key::Code::Numpad0, "Numpad0"),
+    (key::Code::Numpad1, "Numpad1"),
+    (key::Code::Numpad2, "Numpad2"),
+    (key::Code::Numpad3, "Numpad3"),
+    (key::Code::Numpad4, "Numpad4"),
+    (key::Code::Numpad5, "Numpad5"),
+    (key::Code::Numpad6, "Numpad6"),
+    (key::Code::Numpad7, "Numpad7"),
+    (key::Code::Numpad8, "Numpad8"),
+    (key::Code::Numpad9, "Numpad9"),
+    (key::Code::NumpadAdd, "NumpadAdd"),
+    (key::Code::NumpadSubtract, "NumpadSubtract"),
+    (key::Code::NumpadMultiply, "NumpadMultiply"),
+    (key::Code::NumpadDivide, "NumpadDivide"),
+    (key::Code::NumpadDecimal, "NumpadDecimal"),
+    (key::Code::NumpadEnter, "NumpadEnter"),
+    (key::Code::NumpadEqual, "NumpadEqual"),
+    (key::Code::NumpadComma, "NumpadComma"),
+    (key::Code::Insert, "Insert"),
+    (key::Code::PrintScreen, "PrintScreen"),
+    (key::Code::Pause, "Pause"),
+    (key::Code::ScrollLock, "ScrollLock"),
+    (key::Code::NumLock, "NumLock"),
+    (key::Code::CapsLock, "CapsLock"),
+    (key::Code::ContextMenu, "ContextMenu"),
+    (key::Code::F13, "F13"),
+    (key::Code::F14, "F14"),
+    (key::Code::F15, "F15"),
+    (key::Code::F16, "F16"),
+    (key::Code::F17, "F17"),
+    (key::Code::F18, "F18"),
+    (key::Code::F19, "F19"),
+    (key::Code::F20, "F20"),
+    (key::Code::F21, "F21"),
+    (key::Code::F22, "F22"),
+    (key::Code::F23, "F23"),
+    (key::Code::F24, "F24"),
+    (key::Code::IntlBackslash, "IntlBackslash"),
+    (key::Code::IntlRo, "IntlRo"),
+    (key::Code::IntlYen, "IntlYen"),
+    (key::Code::Convert, "Convert"),
+    (key::Code::NonConvert, "NonConvert"),
+    (key::Code::KanaMode, "KanaMode"),
+    (key::Code::Lang1, "Lang1"),
+    (key::Code::Lang2, "Lang2"),
+    (key::Code::MediaPlayPause, "MediaPlayPause"),
+    (key::Code::MediaTrackNext, "MediaTrackNext"),
+    (key::Code::MediaTrackPrevious, "MediaTrackPrevious"),
+    (key::Code::MediaStop, "MediaStop"),
+    (key::Code::AudioVolumeMute, "AudioVolumeMute"),
+    (key::Code::AudioVolumeUp, "AudioVolumeUp"),
+    (key::Code::AudioVolumeDown, "AudioVolumeDown"),
 ];
 
 fn code_name(code: key::Code) -> &'static str {
@@ -399,8 +457,30 @@ fn code_name(code: key::Code) -> &'static str {
         .map_or("Unknown", |(_, n)| n)
 }
 
+pub fn is_bindable(code: key::Code) -> bool {
+    CODE_NAMES.iter().any(|(c, _)| *c == code)
+}
+
 fn code_display(code: key::Code) -> &'static str {
     match code {
+        key::Code::Numpad0 => "Num 0",
+        key::Code::Numpad1 => "Num 1",
+        key::Code::Numpad2 => "Num 2",
+        key::Code::Numpad3 => "Num 3",
+        key::Code::Numpad4 => "Num 4",
+        key::Code::Numpad5 => "Num 5",
+        key::Code::Numpad6 => "Num 6",
+        key::Code::Numpad7 => "Num 7",
+        key::Code::Numpad8 => "Num 8",
+        key::Code::Numpad9 => "Num 9",
+        key::Code::NumpadAdd => "Num +",
+        key::Code::NumpadSubtract => "Num -",
+        key::Code::NumpadMultiply => "Num *",
+        key::Code::NumpadDivide => "Num /",
+        key::Code::NumpadDecimal => "Num .",
+        key::Code::NumpadEnter => "Num Enter",
+        key::Code::NumpadEqual => "Num =",
+        key::Code::NumpadComma => "Num ,",
         key::Code::ArrowRight => "Right",
         key::Code::ArrowLeft => "Left",
         key::Code::ArrowUp => "Up",
@@ -654,60 +734,141 @@ impl From<&Keymap> for KeymapFile {
 impl From<KeymapFile> for Keymap {
     fn from(f: KeymapFile) -> Self {
         let defaults = Keymap::default();
-        let resolve = |raw: Option<String>, action: Action| -> Option<(Action, KeyBinding)> {
-            match raw {
-                None => defaults.bindings.get(&action).map(|b| (action, *b)),
-                Some(ref s) if s.is_empty() => None,
-                Some(ref s) => KeyBinding::from_str(s).map(|b| (action, b)),
+        let entries = [
+            (f.next, Action::Next),
+            (f.previous, Action::Previous),
+            (f.toggle_fullscreen, Action::ToggleFullscreen),
+            (f.focus_scale, Action::FocusScale),
+            (f.paste_from_clipboard, Action::PasteFromClipboard),
+            (f.zoom_in, Action::ZoomIn),
+            (f.zoom_out, Action::ZoomOut),
+            (f.zoom_fit, Action::ZoomFit),
+            (f.zoom_preset_1, Action::ZoomPreset(1)),
+            (f.zoom_preset_2, Action::ZoomPreset(2)),
+            (f.zoom_preset_3, Action::ZoomPreset(3)),
+            (f.zoom_preset_4, Action::ZoomPreset(4)),
+            (f.zoom_preset_5, Action::ZoomPreset(5)),
+            (f.zoom_preset_6, Action::ZoomPreset(6)),
+            (f.zoom_preset_7, Action::ZoomPreset(7)),
+            (f.zoom_preset_8, Action::ZoomPreset(8)),
+            (f.zoom_preset_9, Action::ZoomPreset(9)),
+            (f.ui_scale_up, Action::UiScaleUp),
+            (f.ui_scale_down, Action::UiScaleDown),
+            (f.ui_scale_reset, Action::UiScaleReset),
+            (f.rotate_cw, Action::RotateCw),
+            (f.rotate_ccw, Action::RotateCcw),
+            (f.tool_select, Action::ToolSelect),
+            (f.tool_crop, Action::ToolCrop),
+            (f.tool_draw, Action::ToolDraw),
+            (f.tool_text, Action::ToolText),
+            (f.brush_size_up, Action::BrushSizeUp),
+            (f.brush_size_down, Action::BrushSizeDown),
+            (f.toggle_playback, Action::TogglePlayback),
+            (f.frame_first, Action::FrameFirst),
+            (f.frame_last, Action::FrameLast),
+            (f.frame_next, Action::FrameNext),
+            (f.frame_prev, Action::FramePrev),
+            (f.toggle_mute, Action::ToggleMute),
+            (f.toggle_info_panel, Action::ToggleInfoPanel),
+            (f.toggle_edit_panel, Action::ToggleEditPanel),
+            (f.toggle_checkerboard, Action::ToggleCheckerboard),
+            (f.toggle_pixel_grid, Action::TogglePixelGrid),
+            (f.toggle_bottom_bar, Action::ToggleBottomBar),
+            (f.open_media, Action::OpenMedia),
+            (f.copy_image, Action::CopyImage),
+            (f.export_image, Action::ExportImage),
+        ];
+        let mut bindings: HashMap<Action, KeyBinding> = HashMap::new();
+        let mut defaulted = Vec::new();
+        for (raw, action) in entries {
+            match raw.as_deref().map(|s| (s, KeyBinding::from_str(s))) {
+                Some(("", _)) => {}
+                Some((_, Some(binding))) => {
+                    if !bindings.values().any(|b| *b == binding) {
+                        bindings.insert(action, binding);
+                    }
+                }
+                Some((_, None)) | None => defaulted.push(action),
             }
-        };
-        let bindings = [
-            resolve(f.next, Action::Next),
-            resolve(f.previous, Action::Previous),
-            resolve(f.toggle_fullscreen, Action::ToggleFullscreen),
-            resolve(f.focus_scale, Action::FocusScale),
-            resolve(f.paste_from_clipboard, Action::PasteFromClipboard),
-            resolve(f.zoom_in, Action::ZoomIn),
-            resolve(f.zoom_out, Action::ZoomOut),
-            resolve(f.zoom_fit, Action::ZoomFit),
-            resolve(f.zoom_preset_1, Action::ZoomPreset(1)),
-            resolve(f.zoom_preset_2, Action::ZoomPreset(2)),
-            resolve(f.zoom_preset_3, Action::ZoomPreset(3)),
-            resolve(f.zoom_preset_4, Action::ZoomPreset(4)),
-            resolve(f.zoom_preset_5, Action::ZoomPreset(5)),
-            resolve(f.zoom_preset_6, Action::ZoomPreset(6)),
-            resolve(f.zoom_preset_7, Action::ZoomPreset(7)),
-            resolve(f.zoom_preset_8, Action::ZoomPreset(8)),
-            resolve(f.zoom_preset_9, Action::ZoomPreset(9)),
-            resolve(f.ui_scale_up, Action::UiScaleUp),
-            resolve(f.ui_scale_down, Action::UiScaleDown),
-            resolve(f.ui_scale_reset, Action::UiScaleReset),
-            resolve(f.rotate_cw, Action::RotateCw),
-            resolve(f.rotate_ccw, Action::RotateCcw),
-            resolve(f.tool_select, Action::ToolSelect),
-            resolve(f.tool_crop, Action::ToolCrop),
-            resolve(f.tool_draw, Action::ToolDraw),
-            resolve(f.tool_text, Action::ToolText),
-            resolve(f.brush_size_up, Action::BrushSizeUp),
-            resolve(f.brush_size_down, Action::BrushSizeDown),
-            resolve(f.toggle_playback, Action::TogglePlayback),
-            resolve(f.frame_first, Action::FrameFirst),
-            resolve(f.frame_last, Action::FrameLast),
-            resolve(f.frame_next, Action::FrameNext),
-            resolve(f.frame_prev, Action::FramePrev),
-            resolve(f.toggle_mute, Action::ToggleMute),
-            resolve(f.toggle_info_panel, Action::ToggleInfoPanel),
-            resolve(f.toggle_edit_panel, Action::ToggleEditPanel),
-            resolve(f.toggle_checkerboard, Action::ToggleCheckerboard),
-            resolve(f.toggle_pixel_grid, Action::TogglePixelGrid),
-            resolve(f.toggle_bottom_bar, Action::ToggleBottomBar),
-            resolve(f.open_media, Action::OpenMedia),
-            resolve(f.copy_image, Action::CopyImage),
-            resolve(f.export_image, Action::ExportImage),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        }
+        for action in defaulted {
+            if let Some(binding) = defaults.bindings.get(&action)
+                && !bindings.values().any(|b| b == binding)
+            {
+                bindings.insert(action, *binding);
+            }
+        }
         Self { bindings }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plain(code: key::Code) -> KeyBinding {
+        KeyBinding {
+            ctrl: false,
+            shift: false,
+            alt: false,
+            code,
+        }
+    }
+
+    fn load(text: &str) -> Keymap {
+        Keymap::from(toml::from_str::<KeymapFile>(text).unwrap())
+    }
+
+    #[test]
+    fn numpad_and_other_extra_keys_survive_a_save_and_load() {
+        for code in [
+            key::Code::Numpad0,
+            key::Code::Numpad9,
+            key::Code::NumpadAdd,
+            key::Code::NumpadSubtract,
+            key::Code::NumpadEnter,
+            key::Code::Insert,
+            key::Code::F13,
+            key::Code::IntlBackslash,
+        ] {
+            let mut keymap = Keymap::default();
+            keymap.set(Action::ZoomIn, plain(code));
+            let file = toml::to_string(&KeymapFile::from(&keymap)).unwrap();
+            assert_eq!(
+                load(&file).binding_for(&Action::ZoomIn),
+                Some(&plain(code)),
+                "{code:?} saved as {file}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_without_a_name_cannot_be_bound() {
+        assert!(is_bindable(key::Code::NumpadAdd));
+        assert!(!is_bindable(key::Code::LaunchMail));
+    }
+
+    #[test]
+    fn a_new_default_never_takes_a_key_the_user_already_bound() {
+        for _ in 0..20 {
+            let keymap = load("next = \"BracketRight\"\n");
+            assert_eq!(keymap.binding_for(&Action::BrushSizeUp), None);
+            assert_eq!(
+                keymap.resolve(
+                    &Physical::Code(key::Code::BracketRight),
+                    &Default::default()
+                ),
+                Some(Action::Next)
+            );
+        }
+    }
+
+    #[test]
+    fn an_unreadable_saved_binding_falls_back_to_the_default() {
+        let keymap = load("zoom_in = \"Unknown\"\n");
+        assert_eq!(
+            keymap.binding_for(&Action::ZoomIn),
+            Keymap::default().binding_for(&Action::ZoomIn)
+        );
     }
 }
