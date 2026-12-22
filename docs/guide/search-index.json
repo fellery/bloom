@@ -39,7 +39,7 @@
     "title": "Keyboard shortcuts",
     "section": "Reference",
     "url": "shortcuts.html",
-    "text": "keyboard shortcuts rebindable preferences navigation next previous image toggle fullscreen open media copy paste export tools select crop draw text brush size playback play pause frame first last mute view zoom in out plus minus numpad cursor fit to viewport focus zoom entry ui scale rotate cw ccw toggle info panel edit panel checkerboard pixel grid bottom bar ctrl space home end escape esc enter apply cancel crop leave fullscreen close menu stop typing"
+    "text": "keyboard shortcuts rebindable preferences navigation next previous image toggle fullscreen open media copy paste export tools select crop draw text brush size playback play pause frame first last mute view zoom in out plus minus numpad cursor fit to viewport focus zoom entry ui scale rotate cw ccw toggle info panel edit panel checkerboard pixel grid bottom bar ctrl space home end escape esc enter apply cancel crop nudge arrows ratio aspect square 1:1 4:5 16:9 reset leave fullscreen close menu stop typing"
   },
   {
     "title": "Mouse",

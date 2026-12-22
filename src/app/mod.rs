@@ -739,6 +739,10 @@ impl App {
             };
         }
 
+        if let Some(msg) = self.crop_nudge(physical_key, modifiers) {
+            return Task::done(msg);
+        }
+
         match self.config.keymap.resolve(&physical_key, &modifiers) {
             Some(Action::Next) => Task::done(Message::Next),
             Some(Action::Previous) => Task::done(Message::Previous),
@@ -798,6 +802,26 @@ impl App {
     fn unbound_key(&self, physical_key: Physical, modifiers: keyboard::Modifiers) -> Task<Message> {
         self.unbound_key_message(physical_key, modifiers)
             .map_or_else(Task::none, Task::done)
+    }
+
+    fn crop_nudge(
+        &self,
+        physical_key: Physical,
+        modifiers: keyboard::Modifiers,
+    ) -> Option<Message> {
+        use keyboard::key::Code;
+        if self.edit.selected_tool != Tool::Crop || modifiers.control() || modifiers.alt() {
+            return None;
+        }
+        let (dx, dy) = match physical_key {
+            Physical::Code(Code::ArrowLeft) => (-1.0, 0.0),
+            Physical::Code(Code::ArrowRight) => (1.0, 0.0),
+            Physical::Code(Code::ArrowUp) => (0.0, -1.0),
+            Physical::Code(Code::ArrowDown) => (0.0, 1.0),
+            _ => return None,
+        };
+        let step = if modifiers.shift() { 10.0 } else { 1.0 };
+        Some(EditMsg::NudgeCrop(dx * step, dy * step).into())
     }
 
     fn zoom_anchor(&self) -> Vec2 {
@@ -1033,6 +1057,7 @@ fn checker_uniforms_from_theme(theme: &Theme) -> CheckerboardUniforms {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modifiers::kinds::CropRatio;
     use crate::wgpu::media::image_data::ImageData;
 
     fn app() -> App {
@@ -1194,6 +1219,82 @@ mod tests {
         );
         assert!(down(Code::Minus, ctrl));
         assert!(!up(Code::Equal, keyboard::Modifiers::ALT));
+    }
+
+    #[test]
+    fn arrows_in_the_crop_tool_nudge_the_rect_the_way_it_looks_on_screen() {
+        use keyboard::key::Code;
+        let dir = folder("nudge", &["a.png", "b.png"]);
+        let mut app = app();
+        open(&mut app, dir.join("a.png"), image(400, 300));
+        app.program.set_bounds(iced::Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 800.0,
+            height: 800.0,
+        });
+        for rotation in 0..4u8 {
+            app.program.set_base_rotation(rotation);
+            let _ = app.update(EditMsg::SelectTool(Tool::Crop).into());
+            let i = app.program.crop_edit_target().unwrap();
+            let _ = app.update(EditMsg::SetCropRect(i, 100.0, 100.0, 100.0, 100.0).into());
+            let center = |app: &App| {
+                let (x, y, w, h) = app.program.crop_overlay_rect(i).unwrap();
+                app.program
+                    .image_uv_to_screen(Vec2::new((x + w / 2.0) / 400.0, (y + h / 2.0) / 300.0))
+                    .unwrap()
+            };
+            for (code, shift, want) in [
+                (Code::ArrowRight, false, Vec2::X),
+                (Code::ArrowLeft, true, -Vec2::X),
+                (Code::ArrowDown, false, Vec2::Y),
+                (Code::ArrowUp, false, -Vec2::Y),
+            ] {
+                let before = center(&app);
+                let mods = if shift {
+                    keyboard::Modifiers::SHIFT
+                } else {
+                    keyboard::Modifiers::empty()
+                };
+                for msg in messages(app.handle_key(Physical::Code(code), mods)) {
+                    let _ = app.update(msg);
+                }
+                let moved = (center(&app) - before).normalize_or_zero();
+                assert!(
+                    (moved - want).length() < 1e-3,
+                    "rotation {rotation}: {code:?} moved the crop {moved:?} on screen"
+                );
+            }
+            assert_eq!(app.gallery.position(), 0, "an arrow changed the image");
+            let _ = app.update(EditMsg::ResetCrop(i).into());
+            let _ = app.update(EditMsg::SelectTool(Tool::Select).into());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_crop_ratio_reshapes_the_rect_and_holds_while_typing_a_size() {
+        let dir = folder("ratio", &["a.png"]);
+        let mut app = app();
+        open(&mut app, dir.join("a.png"), image(400, 300));
+        let _ = app.update(EditMsg::SelectTool(Tool::Crop).into());
+        let i = app.program.crop_edit_target().unwrap();
+        let _ = app.update(EditMsg::SetCropRatio(i, CropRatio::Square).into());
+        assert_eq!(
+            app.program.crop_overlay_rect(i),
+            Some((50.0, 0.0, 300.0, 300.0))
+        );
+        let _ = app
+            .update(EditMsg::Update(i, crate::modifiers::ModifierParam::CropWidth(120.0)).into());
+        let (_, _, w, h) = app.program.crop_overlay_rect(i).unwrap();
+        assert_eq!((w, h), (120.0, 120.0), "typing a width broke the 1:1 lock");
+        let _ = app.update(EditMsg::ResetCrop(i).into());
+        assert_eq!(
+            app.program.crop_overlay_rect(i),
+            Some((0.0, 0.0, 400.0, 300.0))
+        );
+        assert_eq!(app.program.crop_ratio, CropRatio::Free);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

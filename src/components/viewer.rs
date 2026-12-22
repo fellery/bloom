@@ -246,6 +246,7 @@ pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
                 image_size,
                 rotation: ctx.program.rotation(),
                 timing: ctx.timing,
+                crop_ratio: ctx.program.crop_ratio,
             },
             ctx.timing.is_some(),
         ));

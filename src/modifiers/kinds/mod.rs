@@ -35,7 +35,7 @@ mod vignette;
 pub use brightness_contrast::BrightnessContrast;
 pub use chromatic_aberration::ChromaticAberration;
 pub use color_balance::ColorBalance;
-pub use crop::Crop;
+pub use crop::{Crop, CropRatio, fit_aspect};
 pub use drawing::{Drawing, Stroke};
 pub use duotone::Duotone;
 pub use exposure::Exposure;

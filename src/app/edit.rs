@@ -51,7 +51,7 @@ use crate::{
     components::notifications::Notification,
     modifiers::{
         Modifier, ModifierKind, ModifierParam, ModifierType,
-        kinds::{Crop, Drawing, Text},
+        kinds::{Crop, CropRatio, Drawing, Text, fit_aspect},
         tool_target,
     },
     wgpu::view_program::ViewProgram,
@@ -80,6 +80,9 @@ pub enum EditMsg {
     DragHover(usize),
     DragEnd,
     SetCropRect(usize, f32, f32, f32, f32),
+    SetCropRatio(usize, CropRatio),
+    ResetCrop(usize),
+    NudgeCrop(f32, f32),
 }
 
 pub struct EditState {
@@ -119,6 +122,18 @@ pub fn update(
         program.fit();
     }
     task
+}
+
+fn lock_crop_to_aspect(c: &mut Crop, aspect: f32, img_w: f32, img_h: f32, keep_width: bool) {
+    let (mut w, mut h) = if keep_width {
+        (c.width, c.width / aspect)
+    } else {
+        (c.height * aspect, c.height)
+    };
+    let s = ((img_w - c.x) / w).min((img_h - c.y) / h).min(1.0);
+    w = (w * s).round().max(1.0);
+    h = (h * s).round().max(1.0);
+    (c.width, c.height) = (w, h);
 }
 
 fn leave_a_tool_with_no_layer(state: &mut EditState, program: &ViewProgram) {
@@ -326,8 +341,19 @@ fn update_inner(
                 ModifierParam::DrawingStrokeStart(_) | ModifierParam::DrawingStrokeExtend(_)
             );
             let img_size = program.stage_input_size(i);
+            let keep = match param {
+                ModifierParam::CropWidth(_) => Some(true),
+                ModifierParam::CropHeight(_) => Some(false),
+                _ => None,
+            };
+            let aspect = program.crop_aspect(i);
             if let Some(m) = program.modifiers_mut().get_mut(i) {
                 m.apply_param(param, img_size);
+                if let (Some(keep_width), Some(a), Some((iw, ih)), Some(c)) =
+                    (keep, aspect, img_size, m.kind.as_crop_mut())
+                {
+                    lock_crop_to_aspect(c, a, iw as f32, ih as f32, keep_width);
+                }
             }
             if !stroke_edit {
                 program.mark_dirty();
@@ -372,6 +398,55 @@ fn update_inner(
                         }
                     });
                 }
+            }
+        }
+        EditMsg::SetCropRatio(i, ratio) => {
+            program.crop_ratio = ratio;
+            let aspect = program.crop_aspect(i);
+            let size = program.crop_overlay_bounds(i);
+            let rect = program.crop_overlay_rect(i);
+            if let (Some(a), Some((iw, ih)), Some((x, y, w, h))) = (aspect, size, rect)
+                && let Some(c) = program
+                    .modifiers_mut()
+                    .get_mut(i)
+                    .and_then(|m| m.kind.as_crop_mut())
+            {
+                let [x, y, w, h] = fit_aspect([x, y, w, h], a, iw, ih);
+                (c.x, c.y, c.width, c.height) = (x, y, w, h);
+                program.mark_dirty();
+            }
+        }
+        EditMsg::ResetCrop(i) => {
+            program.crop_ratio = CropRatio::Free;
+            if let Some((iw, ih)) = program.crop_overlay_bounds(i)
+                && let Some(c) = program
+                    .modifiers_mut()
+                    .get_mut(i)
+                    .and_then(|m| m.kind.as_crop_mut())
+            {
+                (c.x, c.y, c.width, c.height) = (0.0, 0.0, iw, ih);
+                program.mark_dirty();
+            }
+        }
+        EditMsg::NudgeCrop(dx, dy) => {
+            let Some(i) = program.crop_edit_target() else {
+                return Task::none();
+            };
+            let (mut ix, mut iy) = (dx, dy);
+            for _ in 0..program.rotation() % 4 {
+                (ix, iy) = (iy, -ix);
+            }
+            if let (Some((iw, ih)), Some((x, y, w, h))) =
+                (program.crop_overlay_bounds(i), program.crop_overlay_rect(i))
+                && let Some(c) = program
+                    .modifiers_mut()
+                    .get_mut(i)
+                    .and_then(|m| m.kind.as_crop_mut())
+            {
+                c.x = (x + ix).clamp(0.0, (iw - w).max(0.0));
+                c.y = (y + iy).clamp(0.0, (ih - h).max(0.0));
+                (c.width, c.height) = (w, h);
+                program.mark_dirty();
             }
         }
         EditMsg::SetCropRect(i, x, y, w, h) => {

@@ -15,14 +15,59 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::Hash;
 
 use iced::Element;
-use iced::widget::column;
+use iced::widget::{button, column, text};
 
 use crate::app::{EditMsg, Message};
 use crate::modifiers::plan::ImageSpec;
 use crate::modifiers::{ModifierImpl, ModifierParam, StageTransform, ViewCtx};
 use crate::widgets::value_slider::Fmt;
 
-use super::{finish, hash_f32, value_row};
+use super::{finish, hash_f32, picker_row, value_row};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CropRatio {
+    #[default]
+    Free,
+    Original,
+    Square,
+    FourFive,
+    SixteenNine,
+}
+
+impl CropRatio {
+    pub fn aspect(self, img_w: f32, img_h: f32, swapped: bool) -> Option<f32> {
+        let on_screen = match self {
+            CropRatio::Free => return None,
+            CropRatio::Original => return Some(img_w.max(1.0) / img_h.max(1.0)),
+            CropRatio::Square => 1.0,
+            CropRatio::FourFive => 4.0 / 5.0,
+            CropRatio::SixteenNine => 16.0 / 9.0,
+        };
+        Some(if swapped { 1.0 / on_screen } else { on_screen })
+    }
+}
+
+const RATIOS: [(CropRatio, &str); 5] = [
+    (CropRatio::Free, "Free"),
+    (CropRatio::Original, "Orig"),
+    (CropRatio::Square, "1:1"),
+    (CropRatio::FourFive, "4:5"),
+    (CropRatio::SixteenNine, "16:9"),
+];
+
+pub fn fit_aspect(rect: [f32; 4], aspect: f32, img_w: f32, img_h: f32) -> [f32; 4] {
+    let [x, y, w, h] = rect;
+    let (mut nw, mut nh) = if w / h.max(1.0) > aspect {
+        (h * aspect, h)
+    } else {
+        (w, w / aspect)
+    };
+    nw = nw.round().clamp(1.0, img_w);
+    nh = nh.round().clamp(1.0, img_h);
+    let nx = (x + (w - nw) * 0.5).round().clamp(0.0, img_w - nw);
+    let ny = (y + (h - nh) * 0.5).round().clamp(0.0, img_h - nh);
+    [nx, ny, nw, nh]
+}
 
 #[derive(Debug, Clone)]
 pub struct Crop {
@@ -140,7 +185,17 @@ impl ModifierImpl for Crop {
             )
             .into()
         };
+        let full = (cx, cy, cw, ch) == (0.0, 0.0, iw, ih);
+        let mut reset = button(text("Reset").size(10))
+            .padding([2, 8])
+            .style(crate::styles::modifier_add_button_style);
+        if !full || ctx.crop_ratio != CropRatio::Free {
+            reset = reset.on_press(EditMsg::ResetCrop(index).into());
+        }
         finish(column![
+            picker_row("Ratio", &RATIOS, ctx.crop_ratio, move |r| {
+                EditMsg::SetCropRatio(index, r).into()
+            }),
             value_row(
                 "X",
                 cx,
@@ -173,6 +228,36 @@ impl ModifierImpl for Crop {
                 Fmt::num(0),
                 h_msg
             ),
+            reset,
         ])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ratio_takes_the_largest_centered_rect_of_that_shape() {
+        assert_eq!(
+            fit_aspect([0.0, 0.0, 400.0, 300.0], 1.0, 400.0, 300.0),
+            [50.0, 0.0, 300.0, 300.0]
+        );
+        assert_eq!(
+            fit_aspect([0.0, 0.0, 400.0, 300.0], 16.0 / 9.0, 400.0, 300.0),
+            [0.0, 38.0, 400.0, 225.0]
+        );
+    }
+
+    #[test]
+    fn a_ratio_is_the_shape_on_screen_so_a_quarter_turn_inverts_it() {
+        assert_eq!(CropRatio::FourFive.aspect(400.0, 300.0, false), Some(0.8));
+        assert_eq!(CropRatio::FourFive.aspect(400.0, 300.0, true), Some(1.25));
+        assert_eq!(
+            CropRatio::Original.aspect(400.0, 300.0, true),
+            Some(400.0 / 300.0),
+            "the original shape is the image's own, whichever way it is turned"
+        );
+        assert_eq!(CropRatio::Free.aspect(400.0, 300.0, false), None);
     }
 }

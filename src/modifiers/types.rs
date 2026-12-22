@@ -99,6 +99,7 @@ pub struct ViewCtx {
     pub image_size: Option<(u32, u32)>,
     pub rotation: u8,
     pub timing: Option<MediaTiming>,
+    pub crop_ratio: crate::modifiers::kinds::CropRatio,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

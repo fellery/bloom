@@ -183,6 +183,7 @@ pub struct ViewProgram {
     rotation: u8,
     pub modifiers: Arc<Vec<Modifier>>,
     pub crop_tool_active: bool,
+    pub crop_ratio: crate::modifiers::kinds::CropRatio,
     pub selected_modifier: Option<usize>,
     dirty: Arc<std::sync::atomic::AtomicBool>,
     pre_clear_gpu: Arc<std::sync::atomic::AtomicBool>,
@@ -242,6 +243,7 @@ impl Default for ViewProgram {
             uploaded_mipmap_zoom_out: true,
             modifiers: Arc::new(Vec::new()),
             crop_tool_active: false,
+            crop_ratio: crate::modifiers::kinds::CropRatio::Free,
             selected_modifier: None,
             dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             pre_clear_gpu: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -629,6 +631,12 @@ impl ViewProgram {
     pub fn crop_overlay_bounds(&self, crop_idx: usize) -> Option<(f32, f32)> {
         self.stage_input_size(crop_idx)
             .map(|(w, h)| (w as f32, h as f32))
+    }
+
+    pub fn crop_aspect(&self, crop_idx: usize) -> Option<f32> {
+        let (w, h) = self.stage_input_size(crop_idx)?;
+        self.crop_ratio
+            .aspect(w as f32, h as f32, self.rotation % 2 == 1)
     }
 
     pub fn crop_overlay_rect(&self, crop_idx: usize) -> Option<(f32, f32, f32, f32)> {

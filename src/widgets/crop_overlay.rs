@@ -218,9 +218,14 @@ impl CropOverlay {
         [self.x, self.y, self.w, self.h]
     }
 
-    fn drag_rect(&self, drag: &DragState, local: Vec2, center: bool, aspect: bool) -> [f32; 4] {
+    fn drag_rect(&self, drag: &DragState, local: Vec2, center: bool, keep: bool) -> [f32; 4] {
         let iw = self.img_w.max(1.0);
         let ih = self.img_h.max(1.0);
+        let [_, _, sw, sh] = drag.start_rect;
+        let aspect = self
+            .program
+            .crop_aspect(self.modifier_idx)
+            .or_else(|| keep.then(|| (sw / sh).max(0.0001)));
         let cur_uv = self
             .program
             .screen_to_image_uv(local)
@@ -246,7 +251,7 @@ impl CropOverlay {
         img_w: f32,
         img_h: f32,
         center: bool,
-        aspect: bool,
+        aspect: Option<f32>,
     ) -> [f32; 4] {
         let img = vec2(img_w, img_h);
         let d = (current_uv - start_uv) * img;
@@ -261,6 +266,38 @@ impl CropOverlay {
             Handle::Outside => {
                 let start_px = start_uv * img;
                 let cur_px = current_uv * img;
+                if let Some(ratio) = aspect {
+                    let d = cur_px - start_px;
+                    let (mut w, mut h) = (d.x.abs(), d.y.abs());
+                    if w >= h * ratio {
+                        h = w / ratio;
+                    } else {
+                        w = h * ratio;
+                    }
+                    let room_x = if d.x < 0.0 {
+                        start_px.x
+                    } else {
+                        img_w - start_px.x
+                    };
+                    let room_y = if d.y < 0.0 {
+                        start_px.y
+                    } else {
+                        img_h - start_px.y
+                    };
+                    let s = (room_x / w.max(1e-6)).min(room_y / h.max(1e-6)).min(1.0);
+                    let (w, h) = (w * s, h * s);
+                    let nx = if d.x < 0.0 {
+                        start_px.x - w
+                    } else {
+                        start_px.x
+                    };
+                    let ny = if d.y < 0.0 {
+                        start_px.y - h
+                    } else {
+                        start_px.y
+                    };
+                    return clamp_rect(nx, ny, w, h, img_w, img_h);
+                }
                 let nx = start_px.x.min(cur_px.x);
                 let ny = start_px.y.min(cur_px.y);
                 let nw = (cur_px.x - start_px.x).abs();
@@ -278,7 +315,6 @@ impl CropOverlay {
 
         let cx = sx + sw * 0.5;
         let cy = sy + sh * 0.5;
-        let ratio = (sw / sh).max(0.0001);
 
         let mut dw = if moves_l {
             -d.x
@@ -302,7 +338,7 @@ impl CropOverlay {
         let mut fw = sw + dw;
         let mut fh = sh + dh;
 
-        if aspect {
+        if let Some(ratio) = aspect {
             if is_corner {
                 if fw >= fh * ratio {
                     fh = fw / ratio;
@@ -335,7 +371,7 @@ impl CropOverlay {
 
         fw = fw.max(1.0);
         fh = fh.max(1.0);
-        if aspect {
+        if aspect.is_some() {
             let s = (max_w / fw).min(max_h / fh).min(1.0);
             fw *= s;
             fh *= s;
@@ -681,8 +717,38 @@ mod tests {
             W,
             H,
             false,
-            false,
+            None,
         )
+    }
+
+    #[test]
+    fn a_locked_ratio_shapes_a_new_rect_drawn_outside_the_crop() {
+        let drawn = CropOverlay::apply_drag(
+            Handle::Outside,
+            [0.0, 0.0, W, H],
+            vec2(0.25, 0.25),
+            vec2(0.75, 0.3),
+            W,
+            H,
+            false,
+            Some(1.0),
+        );
+        assert_eq!(drawn, [100.0, 75.0, 200.0, 200.0]);
+        let up_left = CropOverlay::apply_drag(
+            Handle::Outside,
+            [0.0, 0.0, W, H],
+            vec2(0.25, 0.25),
+            vec2(0.0, 0.0),
+            W,
+            H,
+            false,
+            Some(1.0),
+        );
+        assert_eq!(
+            up_left,
+            [25.0, 0.0, 75.0, 75.0],
+            "it must stop at the image edge"
+        );
     }
 
     #[test]
