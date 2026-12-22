@@ -208,24 +208,25 @@ pub(crate) fn tile_ndc_culled(rect: Option<(Vec2, Vec2)>) -> bool {
     )
 }
 
-fn roi_from_ndc_clip((ndc_min, ndc_max): (Vec2, Vec2), rect: [f32; 4]) -> Option<[f32; 4]> {
-    let [left, top, right, bottom] = rect;
-    let nw = ndc_max.x - ndc_min.x;
-    let nh = ndc_max.y - ndc_min.y;
-    if nw <= 0.0 || nh <= 0.0 {
+pub(crate) fn visible_region(p: &TilePlacement) -> Option<[f32; 4]> {
+    let to_local = p.transform.inverse();
+    let mut lo = Vec2::splat(f32::MAX);
+    let mut hi = Vec2::splat(f32::MIN);
+    for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let local = (to_local * vec4(x, y, 0.0, 1.0)).truncate().truncate();
+        lo = lo.min(local);
+        hi = hi.max(local);
+    }
+    let lo = lo.clamp(Vec2::splat(-1.0), Vec2::ONE);
+    let hi = hi.clamp(Vec2::splat(-1.0), Vec2::ONE);
+    if hi.x <= lo.x || hi.y <= lo.y {
         return None;
     }
-    let fx0 = ((-1.0 - ndc_min.x) / nw).clamp(0.0, 1.0);
-    let fx1 = ((1.0 - ndc_min.x) / nw).clamp(0.0, 1.0);
-    let fy_from_top0 = ((ndc_max.y - 1.0) / nh).clamp(0.0, 1.0);
-    let fy_from_top1 = ((ndc_max.y + 1.0) / nh).clamp(0.0, 1.0);
-    if fx1 <= fx0 || fy_from_top1 <= fy_from_top0 {
-        return None;
-    }
-    let l = left + (right - left) * fx0;
-    let r = left + (right - left) * fx1;
-    let t = top + (bottom - top) * fy_from_top0;
-    let b = top + (bottom - top) * fy_from_top1;
+    let [left, top, right, bottom] = p.isec;
+    let l = left + (right - left) * (lo.x + 1.0) * 0.5;
+    let r = left + (right - left) * (hi.x + 1.0) * 0.5;
+    let t = top + (bottom - top) * (1.0 - hi.y) * 0.5;
+    let b = top + (bottom - top) * (1.0 - lo.y) * 0.5;
     if r - l < 1.0 || b - t < 1.0 {
         return None;
     }
@@ -410,11 +411,7 @@ impl ViewPipeline {
             let (transform, ndc) = (p.transform, p.ndc);
             let [isec_left, isec_top, isec_right, isec_bottom] = p.isec;
 
-            let roi = if rotation == 0 {
-                roi_from_ndc_clip(ndc, p.isec)
-            } else {
-                None
-            };
+            let roi = visible_region(&p);
 
             if tile.last_transform != Some(transform)
                 || tile.last_doc_region != Some(doc_region)
@@ -734,7 +731,7 @@ impl Pipeline for ViewPipeline {
 
 #[cfg(test)]
 mod display_harness {
-    use super::{TilePlacement, ViewGeometry, place_tile};
+    use super::{TilePlacement, ViewGeometry, place_tile, visible_region};
     use glam::{Vec2, vec2, vec4};
 
     pub(super) const SRC: f32 = 30000.0;
@@ -830,6 +827,59 @@ mod display_harness {
             hi = hi.max(vec2(q[2], q[3]));
         }
         (hi - lo) * 0.5 * g.viewport
+    }
+
+    #[test]
+    fn every_tile_on_screen_knows_its_visible_region_at_every_rotation() {
+        let scale = 0.2;
+        let upright = geometry_sized([0.0, 0.0, SRC, SRC], vec2(SRC, SRC), scale, Vec2::ZERO);
+        for rotation in 0u8..4 {
+            let g = ViewGeometry {
+                rotation,
+                ..upright
+            };
+            let on_screen = if rotation % 2 == 0 {
+                g.viewport
+            } else {
+                vec2(g.viewport.y, g.viewport.x)
+            };
+            let half = on_screen * 0.5 / scale;
+            let c = SRC * 0.5;
+            let want = [c - half.x, c - half.y, c + half.x, c + half.y];
+
+            let mut got: Option<[f32; 4]> = None;
+            for t in tiles(SRC, TILE) {
+                let Some(p) = place_tile(t, g) else { continue };
+                let q = quad_ndc(&p);
+                let visible = q[0] < 1.0 && q[2] > -1.0 && q[1] < 1.0 && q[3] > -1.0;
+                let roi = visible_region(&p);
+                if !visible {
+                    continue;
+                }
+                let r = roi.unwrap_or_else(|| {
+                    panic!(
+                        "rotation {rotation}: tile {t:?} is on screen but has no visible \
+                         region, so its display falls back to a crop window over a \
+                         texture that is already cropped"
+                    )
+                });
+                got = Some(match got {
+                    Some(a) => [
+                        a[0].min(r[0]),
+                        a[1].min(r[1]),
+                        a[2].max(r[2]),
+                        a[3].max(r[3]),
+                    ],
+                    None => r,
+                });
+            }
+            let got = got.expect("something is on screen");
+            assert!(
+                got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1.0),
+                "rotation {rotation}: the tiles' visible regions cover {got:?}, but \
+                 the viewport shows source {want:?}"
+            );
+        }
     }
 
     #[test]
