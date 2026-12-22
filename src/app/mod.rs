@@ -1383,7 +1383,7 @@ mod tests {
         assert!(matches!(&refused[..], [Message::Notify(_)]), "{refused:?}");
         assert!(app.program.modifiers.is_empty());
 
-        let dir = folder("paste", &["a.png"]);
+        let dir = folder("paste-edits", &["a.png"]);
         open(&mut app, dir.join("a.png"), image(800, 600));
         let _ = app.update(EditMsg::Add(crate::modifiers::ModifierType::Invert).into());
         let _ = app.update(EditMsg::SelectTool(Tool::Select).into());

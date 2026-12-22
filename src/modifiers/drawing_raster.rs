@@ -12,7 +12,9 @@
 //! A line or arrow is stamped with the brush. A rectangle or ellipse is
 //! covered analytically instead: filled, or as its outline, which is the shape
 //! minus the same shape inset by the width. That keeps corners as sharp as a
-//! filled shape's, and keeps the outline inside the dragged box, so an outlined
+//! filled shape's, unless the rectangle asks for rounded corners, where the
+//! inner edge's radius shrinks by the width so the band stays even. It keeps
+//! the outline inside the dragged box, so an outlined
 //! and a filled shape from the same drag cover the same area. Both go into the
 //! same mask as a stroke, so it composites, erases and undoes
 //! like a stroke. While it is dragged only its end point changes, and the cache
@@ -79,6 +81,18 @@ fn rect_cov(l: f32, t: f32, r: f32, b: f32, px: f32, py: f32) -> f32 {
     let cx = (px + 0.5).min(r) - (px - 0.5).max(l);
     let cy = (py + 0.5).min(b) - (py - 0.5).max(t);
     cx.max(0.0) * cy.max(0.0)
+}
+
+fn round_rect_cov([l, t, r, b]: [f32; 4], radius: f32, px: f32, py: f32) -> f32 {
+    let (hx, hy) = ((r - l) * 0.5, (b - t) * 0.5);
+    let radius = radius.min(hx).min(hy);
+    if radius <= 0.0 {
+        return rect_cov(l, t, r, b, px, py);
+    }
+    let qx = (px - (l + hx)).abs() - (hx - radius);
+    let qy = (py - (t + hy)).abs() - (hy - radius);
+    let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - radius;
+    (0.5 - d).clamp(0.0, 1.0)
 }
 
 fn ellipse_cov(c: [f32; 2], rx: f32, ry: f32, px: f32, py: f32) -> f32 {
@@ -336,7 +350,8 @@ impl DrawingLayerCache {
             Shape::Rect | Shape::Ellipse => {
                 let width = (!s.fill).then(|| (s.size * self.sx.min(self.sy)).max(1.0));
                 if s.shape == Shape::Rect {
-                    self.fill_rect(a, b, width)
+                    let radius = s.radius.max(0.0) * self.sx.min(self.sy);
+                    self.fill_rect(a, b, width, radius)
                 } else {
                     self.fill_ellipse(a, b, width)
                 }
@@ -377,14 +392,22 @@ impl DrawingLayerCache {
         rect
     }
 
-    fn fill_rect(&mut self, a: [f32; 2], b: [f32; 2], width: Option<f32>) -> Option<Rect> {
+    fn fill_rect(
+        &mut self,
+        a: [f32; 2],
+        b: [f32; 2],
+        width: Option<f32>,
+        radius: f32,
+    ) -> Option<Rect> {
         let (l, r) = (a[0].min(b[0]), a[0].max(b[0]));
         let (t, bt) = (a[1].min(b[1]), a[1].max(b[1]));
         let rect = self.cover_box(l, t, r, bt);
         self.fill_with(rect, |px, py| {
-            let outer = rect_cov(l, t, r, bt, px, py);
+            let outer = round_rect_cov([l, t, r, bt], radius, px, py);
             match width {
-                Some(w) => outer - rect_cov(l + w, t + w, r - w, bt - w, px, py),
+                Some(w) => {
+                    outer - round_rect_cov([l + w, t + w, r - w, bt - w], radius - w, px, py)
+                }
                 None => outer,
             }
         })
@@ -656,6 +679,7 @@ mod tests {
 
     fn stroke(points: Vec<[f32; 2]>, size: f32, opacity: f32, color: [f32; 3]) -> Stroke {
         Stroke {
+            radius: 0.0,
             shape: Default::default(),
             fill: false,
             erase: false,
@@ -770,6 +794,7 @@ mod tests {
             (&pts_a, [0.1, 0.1, 0.8], false),
         ] {
             d.strokes.push(Stroke {
+                radius: 0.0,
                 shape: Default::default(),
                 fill: false,
                 erase,
@@ -899,6 +924,42 @@ mod tests {
             alpha_at(r(false), 24.5, 50.5),
             0.0,
             "the outline is not 4px wide"
+        );
+    }
+
+    #[test]
+    fn rounded_corners_cut_the_corner_and_keep_the_outline_even() {
+        let r = |fill| {
+            vec![Stroke {
+                radius: 20.0,
+                ..shape(Shape::Rect, fill, [0.2, 0.2], [0.8, 0.8])
+            }]
+        };
+        for fill in [false, true] {
+            assert_eq!(
+                alpha_at(r(fill), 21.5, 21.5),
+                0.0,
+                "fill {fill} kept a square corner"
+            );
+            assert_eq!(
+                alpha_at(r(fill), 20.5, 50.5),
+                1.0,
+                "fill {fill} lost its straight edge"
+            );
+        }
+        assert_eq!(alpha_at(r(true), 30.5, 30.5), 1.0);
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        let on_arc = |inset: f32| 40.0 - (20.0 - inset) * d;
+        let x = on_arc(2.0);
+        assert!(
+            alpha_at(r(false), x, x) > 0.9,
+            "the band thins around the corner"
+        );
+        let x = on_arc(6.0);
+        assert_eq!(
+            alpha_at(r(false), x, x),
+            0.0,
+            "the band thickens around the corner"
         );
     }
 

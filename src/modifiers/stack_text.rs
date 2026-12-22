@@ -77,6 +77,7 @@ mod tests {
         stack[1].enabled = false;
         stack.push(Modifier::new(ModifierKind::Drawing(Drawing {
             strokes: vec![Stroke {
+                radius: 0.0,
                 shape: Default::default(),
                 fill: false,
                 points: vec![[0.1, 0.2], [0.3, 0.4]],

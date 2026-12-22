@@ -58,6 +58,8 @@ pub struct Stroke {
     pub shape: Shape,
     #[serde(default)]
     pub fill: bool,
+    #[serde(default)]
+    pub radius: f32,
 }
 
 fn constrain(shape: Shape, start: [f32; 2], end: [f32; 2], (w, h): (u32, u32)) -> [f32; 2] {
@@ -91,6 +93,7 @@ impl Stroke {
         self.erase.hash(&mut hasher);
         self.shape.hash(&mut hasher);
         self.fill.hash(&mut hasher);
+        hash_f32(self.radius, &mut hasher);
         hasher.finish()
     }
 
@@ -118,6 +121,7 @@ pub struct Pen {
     pub color: [f32; 3],
     pub shape: Shape,
     pub fill: bool,
+    pub radius: f32,
 }
 
 impl Default for Pen {
@@ -129,6 +133,7 @@ impl Default for Pen {
             color: [1.0, 0.15, 0.15],
             shape: Shape::Rect,
             fill: false,
+            radius: 0.0,
         }
     }
 }
@@ -163,6 +168,17 @@ impl Pen {
                 0.5,
                 Fmt::num(0).suffix("px"),
                 set(|p, v| p.size = v),
+            ));
+        }
+        if shapes && self.shape == Shape::Rect {
+            col = col.push(value_row(
+                "Corners",
+                self.radius,
+                Some(d.radius),
+                0.0..=65536.0,
+                0.5,
+                Fmt::num(0).suffix("px"),
+                set(|p, v| p.radius = v),
             ));
         }
         if !shapes {
@@ -223,6 +239,11 @@ impl Drawing {
             erase,
             shape,
             fill: pen.fill && matches!(shape, Shape::Rect | Shape::Ellipse),
+            radius: if shape == Shape::Rect {
+                pen.radius
+            } else {
+                0.0
+            },
         });
     }
 
@@ -388,6 +409,21 @@ mod shape_tests {
             "{p:?} is not diagonal"
         );
         assert!(!d.strokes[0].fill, "a line took the fill setting");
+    }
+
+    #[test]
+    fn only_rectangles_take_the_corner_radius() {
+        let mut d = Drawing::default();
+        for shape in [Shape::Rect, Shape::Ellipse, Shape::Line] {
+            let pen = Pen {
+                shape,
+                radius: 12.0,
+                ..Pen::default()
+            };
+            drag(&mut d, pen, [0.1, 0.1], [0.5, 0.5], false, (100, 100));
+        }
+        let radii: Vec<f32> = d.strokes.iter().map(|s| s.radius).collect();
+        assert_eq!(radii, [12.0, 0.0, 0.0]);
     }
 
     #[test]

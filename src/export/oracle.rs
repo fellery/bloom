@@ -303,6 +303,7 @@ mod tests {
             "drawing",
             vec![m(ModifierKind::Drawing(Drawing {
                 strokes: vec![Stroke {
+                    radius: 0.0,
                     shape: Default::default(),
                     fill: false,
                     erase: false,
