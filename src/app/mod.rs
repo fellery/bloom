@@ -1298,6 +1298,23 @@ mod tests {
     }
 
     #[test]
+    fn a_text_box_started_by_a_click_lands_there_and_is_selected() {
+        use crate::modifiers::ModifierKind;
+        let dir = folder("addtext", &["a.png"]);
+        let mut app = app();
+        open(&mut app, dir.join("a.png"), image(400, 300));
+        let _ = app.update(EditMsg::SelectTool(Tool::Text).into());
+        let _ = app.update(EditMsg::AddTextAt(0.2, 0.7).into());
+        let i = app.edit.active.expect("the new box is selected");
+        match &app.program.modifiers[i].kind {
+            ModifierKind::Text(t) => assert_eq!((t.x, t.y), (0.2, 0.7)),
+            other => panic!("selected {other:?}, not the new text"),
+        }
+        assert_eq!(app.edit.selected_tool, Tool::Text);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn escape_backs_out_of_the_innermost_thing_first() {
         use keyboard::key::Code;
         let esc = Physical::Code(Code::Escape);

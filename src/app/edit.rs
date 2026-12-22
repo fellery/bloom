@@ -83,6 +83,7 @@ pub enum EditMsg {
     SetCropRatio(usize, CropRatio),
     ResetCrop(usize),
     NudgeCrop(f32, f32),
+    AddTextAt(f32, f32),
 }
 
 pub struct EditState {
@@ -427,6 +428,18 @@ fn update_inner(
                 (c.x, c.y, c.width, c.height) = (0.0, 0.0, iw, ih);
                 program.mark_dirty();
             }
+        }
+        EditMsg::AddTextAt(x, y) => {
+            let idx = program.modifiers.len();
+            program
+                .modifiers_mut()
+                .push(Modifier::new(ModifierKind::Text(Text {
+                    x,
+                    y,
+                    ..Text::default()
+                })));
+            state.active = Some(idx);
+            program.mark_dirty();
         }
         EditMsg::NudgeCrop(dx, dy) => {
             let Some(i) = program.crop_edit_target() else {

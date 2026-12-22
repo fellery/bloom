@@ -383,6 +383,30 @@ impl TextOverlay {
         }
     }
 
+    fn place_at(&self, state: &mut State, local: Vec2, shell: &mut Shell<'_, Message>) {
+        let stage = if self.active {
+            self.idx
+        } else {
+            self.program.modifiers.len()
+        };
+        let Some(uv) = self
+            .program
+            .screen_to_stage_uv(stage, local)
+            .filter(|uv| (0.0..=1.0).contains(&uv.x) && (0.0..=1.0).contains(&uv.y))
+        else {
+            return;
+        };
+        if self.active {
+            shell.publish(EditMsg::Update(self.idx, ModifierParam::TextX(uv.x)).into());
+            shell.publish(EditMsg::Update(self.idx, ModifierParam::TextY(uv.y)).into());
+            state.typing = true;
+        } else {
+            shell.publish(EditMsg::AddTextAt(uv.x, uv.y).into());
+        }
+        shell.capture_event();
+        shell.request_redraw();
+    }
+
     fn publish_content(&self, new_content: &str, shell: &mut Shell<'_, Message>) {
         shell.publish(
             EditMsg::Update(
@@ -408,6 +432,43 @@ impl TextOverlay {
             .nth(1)
             .map(|(i, _)| caret + i)
             .unwrap_or(s.len())
+    }
+
+    fn prev_word(s: &str, caret: usize) -> usize {
+        let caret = clamp_caret(s, caret);
+        let before: Vec<(usize, char)> = s[..caret].char_indices().collect();
+        let mut i = before.len();
+        while i > 0 && before[i - 1].1.is_whitespace() {
+            i -= 1;
+        }
+        while i > 0 && !before[i - 1].1.is_whitespace() {
+            i -= 1;
+        }
+        before.get(i).map_or(caret, |(b, _)| *b)
+    }
+
+    fn next_word(s: &str, caret: usize) -> usize {
+        let caret = clamp_caret(s, caret);
+        let mut chars = s[caret..].char_indices().peekable();
+        while chars.next_if(|(_, c)| !c.is_whitespace()).is_some() {}
+        while chars.next_if(|(_, c)| c.is_whitespace()).is_some() {}
+        chars.peek().map_or(s.len(), |(i, _)| caret + i)
+    }
+
+    fn line_step(text: &Text, caret: usize, down: bool) -> usize {
+        let shaped = text_render::ShapedText::shape(text);
+        let (cx, cy, line_h) = shaped.caret_offset(caret);
+        let y = if down {
+            cy + line_h * 1.5
+        } else {
+            cy - line_h * 0.5
+        };
+        let target = shaped.caret_at_point(cx, y);
+        if shaped.caret_offset(target).1 == cy {
+            if down { text.content.len() } else { 0 }
+        } else {
+            target
+        }
     }
 
     fn line_start(s: &str, caret: usize) -> usize {
@@ -512,6 +573,7 @@ impl TextOverlay {
             keyboard::Key::Named(Named::ArrowLeft) => {
                 let target = match sel.filter(|_| !shift) {
                     Some((lo, _)) => lo,
+                    None if ctrl => Self::prev_word(&base, caret),
                     None => Self::prev_boundary(&base, caret),
                 };
                 Self::move_caret(state, target, shift);
@@ -519,8 +581,15 @@ impl TextOverlay {
             keyboard::Key::Named(Named::ArrowRight) => {
                 let target = match sel.filter(|_| !shift) {
                     Some((_, hi)) => hi,
+                    None if ctrl => Self::next_word(&base, caret),
                     None => Self::next_boundary(&base, caret),
                 };
+                Self::move_caret(state, target, shift);
+            }
+            keyboard::Key::Named(dir @ (Named::ArrowUp | Named::ArrowDown)) => {
+                let mut eff = self.text.clone();
+                eff.content = base.clone();
+                let target = Self::line_step(&eff, caret, *dir == Named::ArrowDown);
                 Self::move_caret(state, target, shift);
             }
             keyboard::Key::Named(Named::Home) => {
@@ -874,9 +943,11 @@ impl TextOverlay {
                         shell.publish(EditMsg::SetActive(other_idx).into());
                         shell.capture_event();
                         shell.request_redraw();
-                    } else if self.active {
+                    } else if self.active && !self.content().is_empty() {
                         shell.publish(EditMsg::ClearActive.into());
                         shell.request_redraw();
+                    } else {
+                        self.place_at(state, local, shell);
                     }
                     return;
                 };
@@ -1031,6 +1102,147 @@ mod tests {
         let size = bhi - blo;
         let offset = ((ilo + ihi) - (blo + bhi)) * 0.5 / size;
         ((ihi - ilo) / size, offset)
+    }
+
+    fn key(
+        overlay: &mut TextOverlay,
+        tree: &mut Tree,
+        named: keyboard::key::Named,
+        modifiers: keyboard::Modifiers,
+    ) {
+        let node = layout::Node::new(Size::new(800.0, 600.0));
+        let mut messages = Vec::new();
+        let mut shell = Shell::new(&mut messages);
+        let key = keyboard::Key::Named(named);
+        overlay.on_event(
+            tree,
+            &Event::Keyboard(keyboard::Event::KeyPressed {
+                key: key.clone(),
+                modified_key: key,
+                physical_key: keyboard::key::Physical::Unidentified(
+                    keyboard::key::NativeCode::Unidentified,
+                ),
+                location: keyboard::Location::Standard,
+                modifiers,
+                text: None,
+                repeat: false,
+            }),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &mut iced::advanced::clipboard::Null,
+            &mut shell,
+        );
+    }
+
+    fn click(overlay: &mut TextOverlay, tree: &mut Tree, at: Vec2) -> Vec<Message> {
+        let node = layout::Node::new(Size::new(800.0, 600.0));
+        let mut messages = Vec::new();
+        let mut shell = Shell::new(&mut messages);
+        overlay.on_event(
+            tree,
+            &Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            Layout::new(&node),
+            mouse::Cursor::Available(iced::Point::new(at.x, at.y)),
+            &mut iced::advanced::clipboard::Null,
+            &mut shell,
+        );
+        drop(shell);
+        messages
+    }
+
+    fn typing_in(content: &str) -> (TextOverlay, Tree) {
+        let mut p = program(vec![], 0);
+        let t = Text {
+            content: content.into(),
+            size: 40.0,
+            ..Default::default()
+        };
+        p.modifiers_mut()
+            .push(Modifier::new(ModifierKind::Text(t.clone())));
+        let mut overlay = TextOverlay::new(p, Some((0, &t)), vec![]);
+        let mut tree = Tree {
+            tag: tree::Tag::of::<State>(),
+            state: tree::State::new(State::default()),
+            children: vec![],
+        };
+        let _ = press(&mut overlay, &mut tree, "");
+        (overlay, tree)
+    }
+
+    fn caret(tree: &Tree) -> usize {
+        tree.state.downcast_ref::<State>().caret
+    }
+
+    #[test]
+    fn ctrl_arrows_jump_a_word_at_a_time() {
+        use keyboard::key::Named;
+        let (mut o, mut tree) = typing_in("one two  three");
+        let ctrl = keyboard::Modifiers::CTRL;
+        assert_eq!(caret(&tree), 14);
+        key(&mut o, &mut tree, Named::ArrowLeft, ctrl);
+        assert_eq!(caret(&tree), 9);
+        key(&mut o, &mut tree, Named::ArrowLeft, ctrl);
+        assert_eq!(caret(&tree), 4);
+        key(&mut o, &mut tree, Named::ArrowRight, ctrl);
+        assert_eq!(caret(&tree), 9);
+        key(
+            &mut o,
+            &mut tree,
+            Named::ArrowLeft,
+            keyboard::Modifiers::empty(),
+        );
+        assert_eq!(caret(&tree), 8, "a plain arrow still moves one character");
+    }
+
+    #[test]
+    fn up_and_down_move_the_caret_between_lines() {
+        use keyboard::key::Named;
+        let (mut o, mut tree) = typing_in("abc\ndef");
+        let none = keyboard::Modifiers::empty();
+        assert_eq!(caret(&tree), 7);
+        key(&mut o, &mut tree, Named::ArrowUp, none);
+        assert_eq!(caret(&tree), 3, "Up from the end of the second line");
+        key(&mut o, &mut tree, Named::ArrowUp, none);
+        assert_eq!(caret(&tree), 0, "Up on the first line goes to the start");
+        key(&mut o, &mut tree, Named::ArrowDown, none);
+        assert_eq!(caret(&tree), 4, "Down from the start of the first line");
+        key(&mut o, &mut tree, Named::ArrowDown, none);
+        assert_eq!(caret(&tree), 7, "Down on the last line goes to the end");
+    }
+
+    #[test]
+    fn clicking_empty_canvas_places_an_empty_box_or_starts_a_new_one() {
+        let p = program(vec![], 0);
+        let at = p.image_uv_to_screen(vec2(0.25, 0.75)).unwrap();
+
+        let (mut empty, mut tree) = typing_in("");
+        let msgs = click(&mut empty, &mut tree, at);
+        assert!(
+            msgs.iter().any(|m| matches!(m,
+                Message::Edit(EditMsg::Update(0, ModifierParam::TextX(x))) if (x - 0.25).abs() < 1e-3)),
+            "the empty box did not move to the click: {msgs:?}"
+        );
+
+        let mut none = TextOverlay::new(p.clone(), None, vec![]);
+        let mut tree = Tree {
+            tag: tree::Tag::of::<State>(),
+            state: tree::State::new(State::default()),
+            children: vec![],
+        };
+        let msgs = click(&mut none, &mut tree, at);
+        assert!(
+            msgs.iter().any(|m| matches!(m,
+                Message::Edit(EditMsg::AddTextAt(x, y)) if (x - 0.25).abs() < 1e-3 && (y - 0.75).abs() < 1e-3)),
+            "a click with no box selected did not start a new one: {msgs:?}"
+        );
+
+        let (mut filled, mut tree) = typing_in("keep");
+        let msgs = click(&mut filled, &mut tree, at);
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, Message::Edit(EditMsg::ClearActive))),
+            "a click off a box with text should deselect it first: {msgs:?}"
+        );
     }
 
     fn press(overlay: &mut TextOverlay, tree: &mut Tree, ch: &str) -> (bool, Vec<Message>) {
