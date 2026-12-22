@@ -171,6 +171,7 @@ impl ModifierImpl for Text {
             value_row(
                 "Rotation",
                 self.rotation,
+                Some(Self::default().rotation),
                 -180.0..=180.0,
                 0.5,
                 Fmt::num(0).suffix("\u{00b0}"),
@@ -179,6 +180,7 @@ impl ModifierImpl for Text {
             value_row(
                 "Opacity",
                 self.opacity,
+                Some(Self::default().opacity),
                 0.0..=1.0,
                 0.01,
                 Fmt::num(2),

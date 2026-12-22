@@ -119,6 +119,7 @@ impl ModifierImpl for Grain {
             value_row(
                 "Amount",
                 self.amount,
+                Some(Self::default().amount),
                 0.0..=1.0,
                 0.01,
                 Fmt::num(2),
@@ -127,6 +128,7 @@ impl ModifierImpl for Grain {
             value_row(
                 "Size",
                 self.size,
+                Some(Self::default().size),
                 0.5..=32.0,
                 0.5,
                 Fmt::num(1).suffix("px"),
@@ -135,6 +137,7 @@ impl ModifierImpl for Grain {
             value_row(
                 "Response",
                 self.response,
+                Some(Self::default().response),
                 0.0..=1.0,
                 0.01,
                 Fmt::num(2),
@@ -143,6 +146,7 @@ impl ModifierImpl for Grain {
             value_row(
                 "Color",
                 self.color,
+                Some(Self::default().color),
                 0.0..=1.0,
                 0.01,
                 Fmt::num(2),

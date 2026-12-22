@@ -81,17 +81,25 @@ impl ModifierImpl for Vignette {
             value_row(
                 "Strength",
                 self.strength,
+                Some(Self::default().strength),
                 0.0..=1.0,
                 0.01,
                 Fmt::num(2),
                 move |v| EditMsg::Update(index, ModifierParam::VignetteStrength(v)).into(),
             ),
-            value_row("Size", self.size, 0.0..=1.0, 0.01, Fmt::num(2), move |v| {
-                EditMsg::Update(index, ModifierParam::VignetteSize(v)).into()
-            },),
+            value_row(
+                "Size",
+                self.size,
+                Some(Self::default().size),
+                0.0..=1.0,
+                0.01,
+                Fmt::num(2),
+                move |v| { EditMsg::Update(index, ModifierParam::VignetteSize(v)).into() },
+            ),
             value_row(
                 "Softness",
                 self.softness,
+                Some(Self::default().softness),
                 0.0..=1.0,
                 0.01,
                 Fmt::num(2),

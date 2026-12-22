@@ -84,6 +84,7 @@ impl ModifierImpl for HueSaturation {
             value_row(
                 "Saturation",
                 self.saturation,
+                Some(Self::default().saturation),
                 -1.0..=1.0,
                 0.01,
                 Fmt::signed(2),
@@ -92,6 +93,7 @@ impl ModifierImpl for HueSaturation {
             value_row(
                 "Lightness",
                 self.lightness,
+                Some(Self::default().lightness),
                 -1.0..=1.0,
                 0.01,
                 Fmt::signed(2),

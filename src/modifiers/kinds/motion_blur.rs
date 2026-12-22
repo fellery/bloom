@@ -71,6 +71,7 @@ impl ModifierImpl for MotionBlur {
             value_row(
                 "Distance",
                 self.distance,
+                Some(Self::default().distance),
                 0.0..=500.0,
                 0.5,
                 Fmt::num(0),

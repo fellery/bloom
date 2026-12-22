@@ -81,6 +81,7 @@ impl ModifierImpl for Levels {
             value_row(
                 "Shadows",
                 self.shadows,
+                Some(Self::default().shadows),
                 0.0..=2.0,
                 0.01,
                 Fmt::num(2),
@@ -89,6 +90,7 @@ impl ModifierImpl for Levels {
             value_row(
                 "Midtones",
                 self.midtones,
+                Some(Self::default().midtones),
                 0.0..=2.0,
                 0.01,
                 Fmt::num(2),
@@ -97,6 +99,7 @@ impl ModifierImpl for Levels {
             value_row(
                 "Highlights",
                 self.highlights,
+                Some(Self::default().highlights),
                 0.0..=2.0,
                 0.01,
                 Fmt::num(2),

@@ -69,6 +69,7 @@ impl ModifierImpl for Vibrance {
             value_row(
                 "Vibrance",
                 self.vibrance,
+                Some(Self::default().vibrance),
                 -1.0..=1.0,
                 0.01,
                 Fmt::signed(2),
@@ -77,6 +78,7 @@ impl ModifierImpl for Vibrance {
             value_row(
                 "Saturation",
                 self.saturation,
+                Some(Self::default().saturation),
                 -1.0..=1.0,
                 0.01,
                 Fmt::signed(2),

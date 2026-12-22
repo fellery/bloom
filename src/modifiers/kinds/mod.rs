@@ -89,6 +89,7 @@ fn finish(col: Column<'_, Message>) -> Element<'_, Message> {
 fn value_row<'a>(
     label: &'a str,
     value: f32,
+    default: Option<f32>,
     range: RangeInclusive<f32>,
     step: f32,
     fmt: Fmt,
@@ -101,7 +102,8 @@ fn value_row<'a>(
             .align_x(Horizontal::Left),
         ValueSlider::new(value, range, on_change)
             .step(step)
-            .format(fmt),
+            .format(fmt)
+            .reset_to(default),
     ]
     .align_y(Vertical::Center)
     .spacing(4)

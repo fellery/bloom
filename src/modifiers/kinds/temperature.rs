@@ -58,6 +58,7 @@ impl ModifierImpl for Temperature {
             value_row(
                 "Temp",
                 self.temperature,
+                Some(Self::default().temperature),
                 -1.0..=1.0,
                 0.01,
                 Fmt::signed(2),
@@ -66,6 +67,7 @@ impl ModifierImpl for Temperature {
             value_row(
                 "Tint",
                 self.tint,
+                Some(Self::default().tint),
                 -1.0..=1.0,
                 0.01,
                 Fmt::signed(2),

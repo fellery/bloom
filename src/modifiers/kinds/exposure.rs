@@ -54,10 +54,37 @@ impl ModifierImpl for Exposure {
         finish(column![value_row(
             "Exposure",
             self.exposure,
+            Some(Self::default().exposure),
             -5.0..=5.0,
             0.01,
             Fmt::signed(2),
             move |v| EditMsg::Update(index, ModifierParam::Exposure(v)).into(),
         )])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::test_harness::Harness;
+
+    #[test]
+    fn double_clicking_the_slider_puts_exposure_back_to_zero() {
+        let e = Exposure { exposure: 2.0 };
+        let ctx = ViewCtx {
+            image_size: None,
+            rotation: 0,
+            timing: None,
+            crop_ratio: Default::default(),
+        };
+        let mut h = Harness::new(e.view(3, ctx), iced::Size::new(240.0, 16.0));
+        let at = iced::Point::new(180.0, 8.0);
+        h.click(at);
+        let sent = h.click(at);
+        assert!(
+            sent.iter().any(|m| matches!(m,
+                Message::Edit(EditMsg::Update(3, ModifierParam::Exposure(v))) if *v == 0.0)),
+            "{sent:?}"
+        );
     }
 }

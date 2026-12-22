@@ -59,6 +59,7 @@ impl ModifierImpl for Solarize {
         finish(column![value_row(
             "Threshold",
             self.threshold,
+            Some(Self::default().threshold),
             0.0..=1.0,
             0.01,
             Fmt::num(2),

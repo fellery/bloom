@@ -87,12 +87,19 @@ impl ModifierImpl for Halftone {
 
     fn view(&self, index: usize, _ctx: ViewCtx) -> Element<'_, Message> {
         finish(column![
-            value_row("Size", self.size, 2.0..=50.0, 0.1, Fmt::num(0), move |v| {
-                EditMsg::Update(index, ModifierParam::HalftoneSize(v)).into()
-            },),
+            value_row(
+                "Size",
+                self.size,
+                Some(Self::default().size),
+                2.0..=50.0,
+                0.1,
+                Fmt::num(0),
+                move |v| { EditMsg::Update(index, ModifierParam::HalftoneSize(v)).into() },
+            ),
             value_row(
                 "Angle",
                 self.angle,
+                Some(Self::default().angle),
                 0.0..=90.0,
                 0.5,
                 Fmt::num(0).suffix("\u{00b0}"),

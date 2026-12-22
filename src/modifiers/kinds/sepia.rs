@@ -69,6 +69,7 @@ impl ModifierImpl for Sepia {
         finish(column![value_row(
             "Intensity",
             self.intensity,
+            Some(Self::default().intensity),
             0.0..=1.0,
             0.01,
             Fmt::num(2),

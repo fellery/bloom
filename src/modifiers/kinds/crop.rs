@@ -199,6 +199,7 @@ impl ModifierImpl for Crop {
             value_row(
                 "X",
                 cx,
+                None,
                 0.0..=(iw - 1.0).max(0.0),
                 1.0,
                 Fmt::num(0),
@@ -207,6 +208,7 @@ impl ModifierImpl for Crop {
             value_row(
                 "Y",
                 cy,
+                None,
                 0.0..=(ih - 1.0).max(0.0),
                 1.0,
                 Fmt::num(0),
@@ -215,6 +217,7 @@ impl ModifierImpl for Crop {
             value_row(
                 "Width",
                 vis_w,
+                None,
                 1.0..=vis_w_max.max(1.0),
                 1.0,
                 Fmt::num(0),
@@ -223,6 +226,7 @@ impl ModifierImpl for Crop {
             value_row(
                 "Height",
                 vis_h,
+                None,
                 1.0..=vis_h_max.max(1.0),
                 1.0,
                 Fmt::num(0),

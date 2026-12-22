@@ -7,6 +7,10 @@
 //!
 //! The value is editable as text as well as by dragging, so setting an exact
 //! number does not mean landing the cursor on one pixel.
+//!
+//! A single click opens that text edit, so a double-click is caught on its
+//! second press while the edit is still fresh: it puts the default back and
+//! closes the edit instead of handing the press to the text field.
 
 use iced::advanced::layout;
 use iced::advanced::renderer::{self, Quad};
@@ -122,9 +126,17 @@ pub struct ValueSlider<Message> {
     on_change_end: Option<Message>,
     height: f32,
     text_size: f32,
+    default: Option<f32>,
 }
 
+const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(400);
+
 impl<Message> ValueSlider<Message> {
+    pub fn reset_to(mut self, default: Option<f32>) -> Self {
+        self.default = default;
+        self
+    }
+
     pub fn new(
         value: f32,
         range: std::ops::RangeInclusive<f32>,
@@ -141,6 +153,7 @@ impl<Message> ValueSlider<Message> {
             on_change_end: None,
             height: 16.0,
             text_size: 10.0,
+            default: None,
         }
     }
 
@@ -215,6 +228,7 @@ struct State {
     mode: Mode,
     shift: bool,
     ctrl: bool,
+    opened_edit: Option<std::time::Instant>,
 }
 
 #[derive(Default)]
@@ -312,6 +326,30 @@ where
             state.ctrl = modifiers.control();
         }
 
+        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event
+            && let Some(default) = self.default
+            && cursor.is_over(bounds)
+        {
+            let state = tree.state.downcast_mut::<State>();
+            if state.mode.is_editing()
+                && state
+                    .opened_edit
+                    .is_some_and(|t| t.elapsed() <= DOUBLE_CLICK)
+            {
+                state.mode = Mode::Idle;
+                state.opened_edit = None;
+                let default = self.sanitize(default);
+                if default != self.value {
+                    shell.publish((self.on_change)(default));
+                    self.publish_end(shell);
+                }
+                shell.invalidate_layout();
+                shell.request_redraw();
+                shell.capture_event();
+                return;
+            }
+        }
+
         if tree.state.downcast_ref::<State>().mode.is_editing() {
             field_editor::update_editing(
                 self, tree, event, layout, cursor, renderer, clipboard, shell, viewport,
@@ -333,6 +371,7 @@ where
 
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => match state.mode {
                 Mode::Pending { .. } => {
+                    state.opened_edit = Some(std::time::Instant::now());
                     state.mode = Mode::Editing {
                         buffer: self.fmt.render_bare(self.value),
                         needs_focus: true,
@@ -682,6 +721,23 @@ mod tests {
 
     fn exposure(value: f32) -> ValueSlider<f32> {
         ValueSlider::new(value, -5.0..=5.0, |v| v).step(0.01)
+    }
+
+    #[test]
+    fn a_double_click_puts_the_default_back() {
+        let mut h = Harness::new(exposure(2.5).reset_to(Some(0.0)), Size::new(200.0, 16.0));
+        let at = h.center();
+        let first = h.click(at);
+        assert!(first.is_empty(), "one click changed the value: {first:?}");
+        let second = h.click(at);
+        assert_eq!(second.first().copied(), Some(0.0), "{second:?}");
+
+        let mut h = Harness::new(exposure(2.5), Size::new(200.0, 16.0));
+        h.click(at);
+        assert!(
+            h.click(at).is_empty(),
+            "a slider with no default must leave a double-click to the text field"
+        );
     }
 
     #[test]

@@ -57,6 +57,7 @@ impl ModifierImpl for Threshold {
         finish(column![value_row(
             "Cutoff",
             self.cutoff,
+            Some(Self::default().cutoff),
             0.0..=1.0,
             0.01,
             Fmt::num(2),

@@ -233,7 +233,7 @@ impl ModifierImpl for Resize {
             picker_row("Units", &MODES, self.mode, move |m| {
                 EditMsg::Update(index, ModifierParam::ResizeMode(m)).into()
             }),
-            value_row(unit, self.width, 1.0..=max_w, 1.0, fmt, move |v| {
+            value_row(unit, self.width, None, 1.0..=max_w, 1.0, fmt, move |v| {
                 EditMsg::Update(index, ModifierParam::ResizeWidth(v)).into()
             }),
         ];
@@ -245,6 +245,7 @@ impl ModifierImpl for Resize {
         rows = rows.push(value_row(
             height_label,
             self.height,
+            None,
             1.0..=max_h,
             1.0,
             fmt,

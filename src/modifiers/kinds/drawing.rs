@@ -153,6 +153,7 @@ impl ModifierImpl for Drawing {
             value_row(
                 "Opacity",
                 self.opacity,
+                Some(Self::default().opacity),
                 0.0..=1.0,
                 0.01,
                 Fmt::num(2),
@@ -161,6 +162,7 @@ impl ModifierImpl for Drawing {
             value_row(
                 "Size",
                 self.size,
+                Some(Self::default().size),
                 1.0..=65536.0,
                 0.5,
                 Fmt::num(0).suffix("px"),
@@ -169,6 +171,7 @@ impl ModifierImpl for Drawing {
             value_row(
                 "Hardness",
                 self.hardness,
+                Some(Self::default().hardness),
                 0.0..=1.0,
                 0.01,
                 Fmt::num(2),

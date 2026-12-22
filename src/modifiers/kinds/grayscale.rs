@@ -60,6 +60,7 @@ impl ModifierImpl for Grayscale {
         finish(column![value_row(
             "Amount",
             self.amount,
+            Some(Self::default().amount),
             0.0..=1.0,
             0.01,
             Fmt::num(2),

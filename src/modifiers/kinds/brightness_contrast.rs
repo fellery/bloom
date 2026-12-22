@@ -61,6 +61,7 @@ impl ModifierImpl for BrightnessContrast {
             value_row(
                 "Brightness",
                 self.brightness,
+                Some(Self::default().brightness),
                 -1.0..=1.0,
                 0.01,
                 Fmt::signed(2),
@@ -69,6 +70,7 @@ impl ModifierImpl for BrightnessContrast {
             value_row(
                 "Contrast",
                 self.contrast,
+                Some(Self::default().contrast),
                 -1.0..=1.0,
                 0.01,
                 Fmt::signed(2),

@@ -54,6 +54,7 @@ impl ModifierImpl for ChromaticAberration {
         finish(column![value_row(
             "Amount",
             self.amount,
+            Some(Self::default().amount),
             0.0..=50.0,
             0.1,
             Fmt::num(1),

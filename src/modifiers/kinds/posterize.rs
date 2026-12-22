@@ -56,6 +56,7 @@ impl ModifierImpl for Posterize {
         finish(column![value_row(
             "Levels",
             self.levels as f32,
+            Some(Self::default().levels as f32),
             2.0..=32.0,
             1.0,
             Fmt::num(0),

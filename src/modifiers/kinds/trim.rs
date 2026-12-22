@@ -62,6 +62,7 @@ fn secs_row<'a>(
     value_row(
         label,
         value.as_secs_f32(),
+        None,
         0.0..=max.as_secs_f32().max(0.001),
         0.001,
         Fmt::num(3).suffix("s"),
