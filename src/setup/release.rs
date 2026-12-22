@@ -1,9 +1,11 @@
 //! Picking the release to update to from GitHub's list of releases.
 //!
-//! Tags are the version with a leading v, and every release so far is a
-//! prerelease, so prereleases count. A tag that is not semver is skipped
-//! rather than trusted, and so is a draft. Of what is left, the highest
-//! version above the running one wins, whatever order GitHub lists them in.
+//! Tags are the version with a leading v. A tag that is not semver is skipped
+//! rather than trusted, and so is a draft. A prerelease such as 1.1.0-rc.1 is
+//! offered only to a copy that is itself a prerelease: someone testing a
+//! release candidate wants the next one, someone on 1.0.0 does not. Of what
+//! is left, the highest version above the running one wins, whatever order
+//! GitHub lists them in.
 //!
 //! The setup asset is optional. A release published before the installer
 //! existed has none, and bloom.exe then points at the release page instead
@@ -52,6 +54,7 @@ pub fn newest(json: &str, current: &Version) -> Result<Option<Release>, String> 
         .filter(|r| !r.draft)
         .filter_map(|r| Some((tag_version(&r.tag_name)?, r)))
         .filter(|(v, _)| v > current)
+        .filter(|(v, _)| v.pre.is_empty() || !current.pre.is_empty())
         .max_by(|(a, _), (b, _)| a.cmp(b))
         .map(|(version, r)| {
             let asset = r.assets.into_iter().find(|a| a.name == SETUP_ASSET);
@@ -114,6 +117,28 @@ mod tests {
         assert_eq!(r.setup_url, None);
         assert_eq!(r.sha256, None);
         assert_eq!(r.page, "https://x/0.4.8");
+    }
+
+    const CANDIDATES: &str = r#"[
+        {"tag_name": "v1.0.0", "html_url": "https://x/1.0.0"},
+        {"tag_name": "v1.1.0-rc.1", "html_url": "https://x/1.1.0-rc.1"},
+        {"tag_name": "v1.0.0-rc.2", "html_url": "https://x/1.0.0-rc.2"}
+    ]"#;
+
+    #[test]
+    fn a_stable_copy_is_never_offered_a_release_candidate() {
+        assert_eq!(newest(CANDIDATES, &v("1.0.0")).unwrap(), None);
+        let r = newest(CANDIDATES, &v("0.9.0")).unwrap().unwrap();
+        assert_eq!(r.version, v("1.0.0"));
+    }
+
+    #[test]
+    fn a_release_candidate_is_offered_the_next_candidate_or_the_release() {
+        let r = newest(CANDIDATES, &v("1.0.0-rc.1")).unwrap().unwrap();
+        assert_eq!(r.version, v("1.1.0-rc.1"));
+        let only_final = r#"[{"tag_name": "v1.0.0", "html_url": "https://x/1.0.0"}]"#;
+        let r = newest(only_final, &v("1.0.0-rc.2")).unwrap().unwrap();
+        assert_eq!(r.version, v("1.0.0"));
     }
 
     #[test]

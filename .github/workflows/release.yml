@@ -198,8 +198,11 @@ jobs:
           FRAMEWORKS="$APP/Contents/Frameworks"
           BREW_PREFIX="$(brew --prefix)"
 
+          # CFBundleShortVersionString must be plain numbers, so a candidate
+          # like 1.0.0-rc.1 is stamped 1.0.0.
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
+            VERSION="${VERSION%%-*}"
           else
             VERSION="0.0.0"
           fi

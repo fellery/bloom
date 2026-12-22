@@ -15,7 +15,7 @@ body:
     attributes:
       label: Version
       description: Output of `bloom --version`, or the release tag you downloaded.
-      placeholder: bloom 0.1.0
+      placeholder: bloom 1.0.0
     validations:
       required: true
 
