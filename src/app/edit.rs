@@ -39,6 +39,10 @@
 //! The Draw and Text tools each need an enabled layer to work on. When an edit
 //! removes or disables the last one, the tool falls back to Select rather than
 //! staying selected with nothing to draw into.
+//!
+//! CancelCrop is Escape in the crop tool: it puts back the rect the crop had
+//! when the tool opened and closes the tool. A crop the tool added goes back to
+//! the whole frame, so closing then removes it like any untouched one.
 
 use iced::Task;
 
@@ -64,6 +68,7 @@ pub enum Tool {
 #[derive(Debug, Clone)]
 pub enum EditMsg {
     SelectTool(Tool),
+    CancelCrop,
     Add(ModifierType),
     Remove(usize),
     ToggleExpanded(usize),
@@ -83,6 +88,7 @@ pub struct EditState {
     pub dragging: Option<usize>,
     pub drag_hover: Option<usize>,
     pub tool_crop: Option<usize>,
+    pub crop_before: Option<(usize, Crop)>,
 }
 
 impl Default for EditState {
@@ -93,6 +99,7 @@ impl Default for EditState {
             dragging: None,
             drag_hover: None,
             tool_crop: None,
+            crop_before: None,
         }
     }
 }
@@ -163,6 +170,21 @@ fn update_inner(
     msg: EditMsg,
 ) -> Task<Message> {
     match msg {
+        EditMsg::CancelCrop => {
+            if state.selected_tool != Tool::Crop {
+                return Task::none();
+            }
+            if let Some((i, before)) = state.crop_before.take()
+                && let Some(crop) = program
+                    .modifiers_mut()
+                    .get_mut(i)
+                    .and_then(|m| m.kind.as_crop_mut())
+            {
+                *crop = before;
+                program.mark_dirty();
+            }
+            return update_inner(state, program, timed, EditMsg::SelectTool(Tool::Select));
+        }
         EditMsg::SelectTool(tool) => {
             let was_crop = state.selected_tool == Tool::Crop;
             let is_crop = tool == Tool::Crop;
@@ -195,6 +217,10 @@ fn update_inner(
                     state.tool_crop = Some(idx);
                     program.mark_dirty();
                 }
+                state.crop_before = state.active.and_then(|i| {
+                    let crop = program.modifiers.get(i)?.kind.as_crop()?;
+                    Some((i, crop.clone()))
+                });
                 program.fit();
             } else if was_crop {
                 program.fit();
@@ -576,6 +602,53 @@ mod fit_on_resize_tests {
                 if hide { "hidden" } else { "removed" }
             );
         }
+    }
+
+    #[test]
+    fn escape_in_the_crop_tool_puts_the_crop_back() {
+        let rect = |p: &ViewProgram| {
+            let c = p.modifiers[0].kind.as_crop().expect("a crop");
+            (c.x, c.y, c.width, c.height)
+        };
+        let mut p = program_with_crop();
+        let mut st = EditState::default();
+        let _ = update(
+            &mut st,
+            &mut p,
+            false,
+            EditMsg::SetCropRect(0, 10.0, 10.0, 100.0, 80.0),
+        );
+        let _ = update(&mut st, &mut p, false, EditMsg::SelectTool(Tool::Crop));
+        let _ = update(
+            &mut st,
+            &mut p,
+            false,
+            EditMsg::SetCropRect(0, 0.0, 0.0, 5.0, 5.0),
+        );
+
+        let _ = update(&mut st, &mut p, false, EditMsg::CancelCrop);
+        assert_eq!(
+            rect(&p),
+            (10.0, 10.0, 100.0, 80.0),
+            "Escape kept the stray drag instead of the crop the tool opened with"
+        );
+        assert_eq!(st.selected_tool, Tool::Select);
+
+        let mut p = program_with_resize();
+        p.modifiers_mut().clear();
+        let mut st = EditState::default();
+        let _ = update(&mut st, &mut p, false, EditMsg::SelectTool(Tool::Crop));
+        let _ = update(
+            &mut st,
+            &mut p,
+            false,
+            EditMsg::SetCropRect(0, 0.0, 0.0, 5.0, 5.0),
+        );
+        let _ = update(&mut st, &mut p, false, EditMsg::CancelCrop);
+        assert!(
+            p.modifiers.iter().all(|m| m.kind.as_crop().is_none()),
+            "cancelling a crop the tool itself added left it in the stack"
+        );
     }
 
     #[test]

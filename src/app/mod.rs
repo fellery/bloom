@@ -741,7 +741,35 @@ impl App {
             Some(Action::OpenMedia) => Task::done(Message::SelectMedia),
             Some(Action::CopyImage) => Task::done(Message::CopyImage),
             Some(Action::ExportImage) => Task::done(Message::ExportImage),
-            None => Task::none(),
+            None => self.unbound_key(physical_key),
+        }
+    }
+
+    fn unbound_key(&self, physical_key: Physical) -> Task<Message> {
+        self.unbound_key_message(physical_key)
+            .map_or_else(Task::none, Task::done)
+    }
+
+    fn unbound_key_message(&self, physical_key: Physical) -> Option<Message> {
+        use keyboard::key::Code;
+        match physical_key {
+            Physical::Code(Code::Escape) => {
+                if self.context_menu.is_some() {
+                    Some(Message::CloseContextMenu)
+                } else if self.edit.selected_tool == Tool::Crop {
+                    Some(EditMsg::CancelCrop.into())
+                } else if matches!(self.mode, Mode::Fullscreen) {
+                    Some(Message::ToggleFullscreen)
+                } else {
+                    None
+                }
+            }
+            Physical::Code(Code::Enter | Code::NumpadEnter)
+                if self.edit.selected_tool == Tool::Crop =>
+            {
+                Some(EditMsg::SelectTool(Tool::Select).into())
+            }
+            _ => None,
         }
     }
 
@@ -949,6 +977,59 @@ mod tests {
     fn open(app: &mut App, path: PathBuf, media: MediaData) {
         let _ = app.update(Message::MediaSelected(path));
         let _ = app.update(Message::MediaLoaded(app.load_generation, media));
+    }
+
+    #[test]
+    fn escape_backs_out_of_the_innermost_thing_first() {
+        use keyboard::key::Code;
+        let esc = Physical::Code(Code::Escape);
+        let dir = folder("escape", &["a.png"]);
+        let mut app = app();
+        open(&mut app, dir.join("a.png"), image(40, 30));
+        let mut press = |app: &mut App| match app.unbound_key_message(esc) {
+            Some(msg) => {
+                let _ = app.update(msg);
+                true
+            }
+            None => false,
+        };
+
+        app.mode = Mode::Fullscreen;
+        let _ = app.update(EditMsg::SelectTool(Tool::Crop).into());
+        let _ = app.update(Message::OpenContextMenu(Vec2::ZERO));
+
+        assert!(press(&mut app));
+        assert!(
+            app.context_menu.is_none(),
+            "Escape did not close the open menu"
+        );
+        assert_eq!(
+            app.edit.selected_tool,
+            Tool::Crop,
+            "it closed more than the menu"
+        );
+
+        assert!(press(&mut app));
+        assert_eq!(
+            app.edit.selected_tool,
+            Tool::Select,
+            "Escape did not leave the crop tool"
+        );
+        assert!(
+            matches!(app.mode, Mode::Fullscreen),
+            "it left fullscreen too early"
+        );
+
+        assert!(press(&mut app));
+        assert!(
+            matches!(app.mode, Mode::Windowed),
+            "Escape did not leave fullscreen"
+        );
+        assert!(
+            !press(&mut app),
+            "Escape in a plain window should do nothing"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
