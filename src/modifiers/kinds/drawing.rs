@@ -38,7 +38,7 @@ pub enum Shape {
 }
 
 const SHAPES: [(Shape, &str); 4] = [
-    (Shape::Rect, "Rect"),
+    (Shape::Rect, "Rectangle"),
     (Shape::Ellipse, "Ellipse"),
     (Shape::Line, "Line"),
     (Shape::Arrow, "Arrow"),
@@ -110,43 +110,119 @@ impl Stroke {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct Drawing {
-    pub opacity: f32,
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pen {
     pub size: f32,
     pub hardness: f32,
+    pub opacity: f32,
     pub color: [f32; 3],
     pub shape: Shape,
     pub fill: bool,
-    pub strokes: Vec<Stroke>,
 }
 
-impl Default for Drawing {
+impl Default for Pen {
     fn default() -> Self {
         Self {
-            opacity: 1.0,
             size: 20.0,
             hardness: 0.8,
+            opacity: 1.0,
             color: [1.0, 0.15, 0.15],
             shape: Shape::Rect,
             fill: false,
-            strokes: Vec::new(),
         }
     }
 }
 
+impl Pen {
+    pub fn options<'a>(self, erasing: bool, shapes: bool) -> Element<'a, Message> {
+        let set = move |f: fn(&mut Pen, f32)| {
+            move |v: f32| {
+                let mut pen = self;
+                f(&mut pen, v);
+                EditMsg::SetPen(pen).into()
+            }
+        };
+        let d = Pen::default();
+        let mut col = column![];
+        if shapes {
+            col = col.push(picker_row("Shape", &SHAPES, self.shape, move |shape| {
+                EditMsg::SetPen(Pen { shape, ..self }).into()
+            }));
+            if matches!(self.shape, Shape::Rect | Shape::Ellipse) {
+                col = col.push(picker_row("Fill", &FILLS, self.fill, move |fill| {
+                    EditMsg::SetPen(Pen { fill, ..self }).into()
+                }));
+            }
+        }
+        if !(shapes && self.fill && matches!(self.shape, Shape::Rect | Shape::Ellipse)) {
+            col = col.push(value_row(
+                if shapes { "Width" } else { "Size" },
+                self.size,
+                Some(d.size),
+                1.0..=65536.0,
+                0.5,
+                Fmt::num(0).suffix("px"),
+                set(|p, v| p.size = v),
+            ));
+        }
+        if !shapes {
+            col = col.push(value_row(
+                "Hardness",
+                self.hardness,
+                Some(d.hardness),
+                0.0..=1.0,
+                0.01,
+                Fmt::num(2),
+                set(|p, v| p.hardness = v),
+            ));
+        }
+        col = col.push(value_row(
+            "Opacity",
+            self.opacity,
+            Some(d.opacity),
+            0.0..=1.0,
+            0.01,
+            Fmt::num(2),
+            set(|p, v| p.opacity = v),
+        ));
+        if !erasing {
+            col = col.push(
+                row![
+                    text("Color").size(10).width(Length::Fixed(58.0)),
+                    iced::widget::container(ColorSwatch::new(
+                        self.color[0],
+                        self.color[1],
+                        self.color[2],
+                        move |color| EditMsg::SetPen(Pen { color, ..self }).into()
+                    ))
+                    .center_x(Length::Fill),
+                ]
+                .width(Length::Fill)
+                .align_y(iced::alignment::Vertical::Center)
+                .spacing(4),
+            );
+        }
+        finish(col)
+    }
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Drawing {
+    pub strokes: Vec<Stroke>,
+}
+
 impl Drawing {
-    fn start_stroke(&mut self, points: Vec<[f32; 2]>, erase: bool, shape: Shape) {
+    fn start_stroke(&mut self, points: Vec<[f32; 2]>, erase: bool, shape: Shape, pen: Pen) {
         self.strokes.push(Stroke {
             points,
-            size: self.size,
-            hardness: self.hardness,
-            opacity: self.opacity,
-            color: self.color,
+            size: pen.size,
+            hardness: pen.hardness,
+            opacity: pen.opacity,
+            color: pen.color,
             erase,
             shape,
-            fill: self.fill && matches!(shape, Shape::Rect | Shape::Ellipse),
+            fill: pen.fill && matches!(shape, Shape::Rect | Shape::Ellipse),
         });
     }
 
@@ -180,15 +256,15 @@ impl ModifierImpl for Drawing {
 
     fn apply_param(&mut self, param: ModifierParam, img_size: Option<(u32, u32)>) {
         match param {
-            ModifierParam::DrawingOpacity(v) => self.opacity = v,
-            ModifierParam::DrawingSize(v) => self.size = v,
-            ModifierParam::DrawingHardness(v) => self.hardness = v,
-            ModifierParam::DrawingColor(rgb) => self.color = rgb,
-            ModifierParam::DrawingShape(s) => self.shape = s,
-            ModifierParam::DrawingFill(on) => self.fill = on,
-            ModifierParam::DrawingStrokeStart(p) => self.start_stroke(vec![p], false, Shape::Free),
-            ModifierParam::DrawingEraseStart(p) => self.start_stroke(vec![p], true, Shape::Free),
-            ModifierParam::DrawingShapeStart(p) => self.start_stroke(vec![p, p], false, self.shape),
+            ModifierParam::DrawingStrokeStart(p, pen) => {
+                self.start_stroke(vec![p], false, Shape::Free, pen)
+            }
+            ModifierParam::DrawingEraseStart(p, pen) => {
+                self.start_stroke(vec![p], true, Shape::Free, pen)
+            }
+            ModifierParam::DrawingShapeStart(p, pen) => {
+                self.start_stroke(vec![p, p], false, pen.shape, pen)
+            }
             ModifierParam::DrawingShapeEnd(p, square) => {
                 if let Some(s) = self.strokes.last_mut()
                     && s.shape != Shape::Free
@@ -218,14 +294,6 @@ impl ModifierImpl for Drawing {
 
     fn hash(&self, hasher: &mut DefaultHasher) {
         19u8.hash(hasher);
-        hash_f32(self.opacity, hasher);
-        hash_f32(self.size, hasher);
-        hash_f32(self.hardness, hasher);
-        for c in self.color {
-            hash_f32(c, hasher);
-        }
-        self.shape.hash(hasher);
-        self.fill.hash(hasher);
         self.strokes_sig().hash(hasher);
     }
 
@@ -236,65 +304,25 @@ impl ModifierImpl for Drawing {
                 .style(crate::styles::modifier_add_button_style);
             if enabled { b.on_press(msg) } else { b }
         };
-        let has_strokes = !self.strokes.is_empty();
+        let n = self.strokes.len();
+        let count = match n {
+            0 => "Nothing drawn yet".to_string(),
+            1 => "1 stroke".to_string(),
+            n => format!("{n} strokes"),
+        };
 
         finish(column![
-            value_row(
-                "Opacity",
-                self.opacity,
-                Some(Self::default().opacity),
-                0.0..=1.0,
-                0.01,
-                Fmt::num(2),
-                move |v| EditMsg::Update(index, ModifierParam::DrawingOpacity(v)).into(),
-            ),
-            value_row(
-                "Size",
-                self.size,
-                Some(Self::default().size),
-                1.0..=65536.0,
-                0.5,
-                Fmt::num(0).suffix("px"),
-                move |v| EditMsg::Update(index, ModifierParam::DrawingSize(v)).into()
-            ),
-            value_row(
-                "Hardness",
-                self.hardness,
-                Some(Self::default().hardness),
-                0.0..=1.0,
-                0.01,
-                Fmt::num(2),
-                move |v| EditMsg::Update(index, ModifierParam::DrawingHardness(v)).into(),
-            ),
-            row![
-                text("Color").size(10).width(Length::Fixed(58.0)),
-                iced::widget::container(ColorSwatch::new(
-                    self.color[0],
-                    self.color[1],
-                    self.color[2],
-                    move |rgb| EditMsg::Update(index, ModifierParam::DrawingColor(rgb)).into()
-                ))
-                .center_x(Length::Fill),
-            ]
-            .width(Length::Fill)
-            .align_y(iced::alignment::Vertical::Center)
-            .spacing(4),
-            picker_row("Shape", &SHAPES, self.shape, move |s| {
-                EditMsg::Update(index, ModifierParam::DrawingShape(s)).into()
-            }),
-            picker_row("Fill", &FILLS, self.fill, move |on| {
-                EditMsg::Update(index, ModifierParam::DrawingFill(on)).into()
-            }),
+            text(count).size(10),
             row![
                 small_button(
                     "Undo Stroke",
                     EditMsg::Update(index, ModifierParam::DrawingUndoStroke).into(),
-                    has_strokes,
+                    n > 0,
                 ),
                 small_button(
                     "Clear",
                     EditMsg::Update(index, ModifierParam::DrawingClear).into(),
-                    has_strokes,
+                    n > 0,
                 ),
             ]
             .spacing(4),
@@ -306,18 +334,26 @@ impl ModifierImpl for Drawing {
 mod shape_tests {
     use super::*;
 
-    fn drag(d: &mut Drawing, from: [f32; 2], to: [f32; 2], square: bool, size: (u32, u32)) {
-        d.apply_param(ModifierParam::DrawingShapeStart(from), Some(size));
+    fn drag(
+        d: &mut Drawing,
+        pen: Pen,
+        from: [f32; 2],
+        to: [f32; 2],
+        square: bool,
+        size: (u32, u32),
+    ) {
+        d.apply_param(ModifierParam::DrawingShapeStart(from, pen), Some(size));
         d.apply_param(ModifierParam::DrawingShapeEnd(to, square), Some(size));
     }
 
     #[test]
     fn shift_squares_a_rect_in_pixels_not_uv() {
-        let mut d = Drawing {
+        let mut d = Drawing::default();
+        let pen = Pen {
             fill: true,
-            ..Drawing::default()
+            ..Pen::default()
         };
-        drag(&mut d, [0.1, 0.1], [0.3, 0.5], true, (400, 200));
+        drag(&mut d, pen, [0.1, 0.1], [0.3, 0.5], true, (400, 200));
         let s = &d.strokes[0];
         let (w, h) = (
             (s.points[1][0] - s.points[0][0]) * 400.0,
@@ -327,24 +363,25 @@ mod shape_tests {
         assert!(s.fill);
         assert_eq!(s.shape, Shape::Rect);
 
-        drag(&mut d, [0.5, 0.5], [0.3, 0.6], false, (400, 200));
+        drag(&mut d, pen, [0.5, 0.5], [0.3, 0.6], false, (400, 200));
         assert_eq!(d.strokes[1].points[1], [0.3, 0.6], "no Shift still snapped");
     }
 
     #[test]
     fn shift_snaps_a_line_to_45_degrees() {
-        let mut d = Drawing {
+        let mut d = Drawing::default();
+        let pen = Pen {
             shape: Shape::Line,
             fill: true,
-            ..Drawing::default()
+            ..Pen::default()
         };
-        drag(&mut d, [0.5, 0.5], [0.9, 0.52], true, (100, 100));
+        drag(&mut d, pen, [0.5, 0.5], [0.9, 0.52], true, (100, 100));
         let p = d.strokes[0].points[1];
         assert!(
             (p[1] - 0.5).abs() < 1e-4,
             "a nearly flat line stayed tilted: {p:?}"
         );
-        drag(&mut d, [0.5, 0.5], [0.7, 0.68], true, (100, 100));
+        drag(&mut d, pen, [0.5, 0.5], [0.7, 0.68], true, (100, 100));
         let p = d.strokes[1].points[1];
         assert!(
             ((p[0] - 0.5) - (p[1] - 0.5)).abs() < 1e-4,
@@ -354,10 +391,26 @@ mod shape_tests {
     }
 
     #[test]
-    fn a_shape_end_leaves_a_freehand_stroke_alone() {
+    fn a_stroke_keeps_the_pen_it_was_drawn_with() {
         let mut d = Drawing::default();
-        d.apply_param(ModifierParam::DrawingStrokeStart([0.1, 0.1]), None);
+        let pen = Pen {
+            size: 7.0,
+            hardness: 0.3,
+            opacity: 0.4,
+            color: [0.1, 0.2, 0.3],
+            ..Pen::default()
+        };
+        d.apply_param(ModifierParam::DrawingStrokeStart([0.1, 0.1], pen), None);
+        let s = &d.strokes[0];
+        assert_eq!(
+            (s.size, s.hardness, s.opacity, s.color, s.erase, s.shape),
+            (7.0, 0.3, 0.4, [0.1, 0.2, 0.3], false, Shape::Free)
+        );
         d.apply_param(ModifierParam::DrawingShapeEnd([0.9, 0.9], false), None);
-        assert_eq!(d.strokes[0].points, [[0.1, 0.1]]);
+        assert_eq!(
+            d.strokes[0].points,
+            [[0.1, 0.1]],
+            "a shape end moved a brush stroke"
+        );
     }
 }

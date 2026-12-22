@@ -9,8 +9,12 @@
 //! removes earlier strokes and never the picture underneath. Its coverage still
 //! goes through the stroke mask, so overlapping dabs erase no harder than one.
 //!
-//! A shape is stamped with the same brush along its outline, or filled with
-//! analytic coverage, into the same mask, so it composites, erases and undoes
+//! A line or arrow is stamped with the brush. A rectangle or ellipse is
+//! covered analytically instead: filled, or as its outline, which is the shape
+//! minus the same shape inset by the width. That keeps corners as sharp as a
+//! filled shape's, and keeps the outline inside the dragged box, so an outlined
+//! and a filled shape from the same drag cover the same area. Both go into the
+//! same mask as a stroke, so it composites, erases and undoes
 //! like a stroke. While it is dragged only its end point changes, and the cache
 //! restores the base under its last box and redraws it there rather than
 //! rebuilding the layer.
@@ -69,6 +73,25 @@ fn brush_for(stroke: &Stroke, scale: f32) -> Brush {
         inner,
         spacing,
     }
+}
+
+fn rect_cov(l: f32, t: f32, r: f32, b: f32, px: f32, py: f32) -> f32 {
+    let cx = (px + 0.5).min(r) - (px - 0.5).max(l);
+    let cy = (py + 0.5).min(b) - (py - 0.5).max(t);
+    cx.max(0.0) * cy.max(0.0)
+}
+
+fn ellipse_cov(c: [f32; 2], rx: f32, ry: f32, px: f32, py: f32) -> f32 {
+    if rx < 0.25 || ry < 0.25 {
+        return 0.0;
+    }
+    let (nx, ny) = ((px - c[0]) / rx, (py - c[1]) / ry);
+    let k = nx.hypot(ny);
+    let grad = (nx / rx).hypot(ny / ry);
+    if grad <= 0.0 {
+        return 1.0;
+    }
+    (0.5 - (k - 1.0) * k / grad).clamp(0.0, 1.0)
 }
 
 #[derive(Clone, Copy)]
@@ -310,20 +333,13 @@ impl DrawingLayerCache {
                     self.fill_triangle(b, left, right),
                 )
             }
-            Shape::Rect if s.fill => self.fill_rect(a, b),
-            Shape::Rect => self.stamp_path(&[a, [b[0], a[1]], b, [a[0], b[1]], a], &brush),
-            Shape::Ellipse if s.fill => self.fill_ellipse(a, b),
-            Shape::Ellipse => {
-                let c = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
-                let (rx, ry) = (((b[0] - a[0]) * 0.5).abs(), ((b[1] - a[1]) * 0.5).abs());
-                let n = (((rx + ry) * std::f32::consts::PI / 2.0) as usize).clamp(16, 4096);
-                let path: Vec<[f32; 2]> = (0..=n)
-                    .map(|i| {
-                        let t = i as f32 / n as f32 * std::f32::consts::TAU;
-                        [c[0] + rx * t.cos(), c[1] + ry * t.sin()]
-                    })
-                    .collect();
-                self.stamp_path(&path, &brush)
+            Shape::Rect | Shape::Ellipse => {
+                let width = (!s.fill).then(|| (s.size * self.sx.min(self.sy)).max(1.0));
+                if s.shape == Shape::Rect {
+                    self.fill_rect(a, b, width)
+                } else {
+                    self.fill_ellipse(a, b, width)
+                }
             }
         }
     }
@@ -361,23 +377,22 @@ impl DrawingLayerCache {
         rect
     }
 
-    fn fill_rect(&mut self, a: [f32; 2], b: [f32; 2]) -> Option<Rect> {
+    fn fill_rect(&mut self, a: [f32; 2], b: [f32; 2], width: Option<f32>) -> Option<Rect> {
         let (l, r) = (a[0].min(b[0]), a[0].max(b[0]));
         let (t, bt) = (a[1].min(b[1]), a[1].max(b[1]));
         let rect = self.cover_box(l, t, r, bt);
         self.fill_with(rect, |px, py| {
-            let cx = (px + 0.5).min(r) - (px - 0.5).max(l);
-            let cy = (py + 0.5).min(bt) - (py - 0.5).max(t);
-            cx.max(0.0) * cy.max(0.0)
+            let outer = rect_cov(l, t, r, bt, px, py);
+            match width {
+                Some(w) => outer - rect_cov(l + w, t + w, r - w, bt - w, px, py),
+                None => outer,
+            }
         })
     }
 
-    fn fill_ellipse(&mut self, a: [f32; 2], b: [f32; 2]) -> Option<Rect> {
+    fn fill_ellipse(&mut self, a: [f32; 2], b: [f32; 2], width: Option<f32>) -> Option<Rect> {
         let c = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
         let (rx, ry) = (((b[0] - a[0]) * 0.5).abs(), ((b[1] - a[1]) * 0.5).abs());
-        if rx < 0.25 || ry < 0.25 {
-            return None;
-        }
         let rect = self.cover_box(
             c[0] - rx - 1.0,
             c[1] - ry - 1.0,
@@ -385,13 +400,11 @@ impl DrawingLayerCache {
             c[1] + ry + 1.0,
         );
         self.fill_with(rect, |px, py| {
-            let (nx, ny) = ((px - c[0]) / rx, (py - c[1]) / ry);
-            let k = nx.hypot(ny);
-            let grad = (nx / rx).hypot(ny / ry);
-            if grad <= 0.0 {
-                return 1.0;
+            let outer = ellipse_cov(c, rx, ry, px, py);
+            match width {
+                Some(w) => outer - ellipse_cov(c, rx - w, ry - w, px, py),
+                None => outer,
             }
-            0.5 - (k - 1.0) * k / grad
         })
     }
 
@@ -658,7 +671,6 @@ mod tests {
     fn single_dab_covers_center_not_corner() {
         let d = Drawing {
             strokes: vec![stroke(vec![[0.5, 0.5]], 20.0, 1.0, [1.0, 0.0, 0.0])],
-            ..Drawing::default()
         };
         let r = DrawingRaster::build(&d, 100, 100).expect("raster");
         let center = r.view().sample(50.0, 50.0).expect("coverage at center");
@@ -677,7 +689,6 @@ mod tests {
                     1.0,
                     [1.0, 1.0, 1.0],
                 )],
-                ..Drawing::default()
             };
             let r = DrawingRaster::build(&d, img_w, img_h).expect("raster");
             let y = img_h as f32 * 0.5 + 0.5;
@@ -706,7 +717,6 @@ mod tests {
                 1.0,
                 [1.0, 1.0, 1.0],
             )],
-            ..Drawing::default()
         };
         let (img_w, img_h) = (40000u32, 20000u32);
         let r = DrawingRaster::build(&d, img_w, img_h).expect("raster");
@@ -727,7 +737,6 @@ mod tests {
     fn opacity_scales_alpha() {
         let mk = |op: f32| Drawing {
             strokes: vec![stroke(vec![[0.5, 0.5]], 20.0, op, [1.0, 1.0, 1.0])],
-            ..Drawing::default()
         };
         let full = DrawingRaster::build(&mk(1.0), 100, 100).unwrap();
         let half = DrawingRaster::build(&mk(0.5), 100, 100).unwrap();
@@ -753,15 +762,7 @@ mod tests {
             .collect();
 
         let mut cache = DrawingLayerCache::new(300, 200);
-        let mut d = Drawing {
-            shape: Default::default(),
-            fill: false,
-            opacity: 0.6,
-            size: 14.0,
-            hardness: 0.5,
-            color: [0.2, 0.9, 0.4],
-            strokes: Vec::new(),
-        };
+        let mut d = Drawing::default();
 
         for (pts, color, erase) in [
             (&pts_a, [0.2, 0.9, 0.4], false),
@@ -773,9 +774,9 @@ mod tests {
                 fill: false,
                 erase,
                 points: vec![pts[0]],
-                size: d.size,
-                hardness: d.hardness,
-                opacity: d.opacity,
+                size: 14.0,
+                hardness: 0.5,
+                opacity: 0.6,
                 color,
             });
             cache.sync(&d);
@@ -797,10 +798,7 @@ mod tests {
             ..stroke(vec![[0.5, 0.2], [0.5, 0.8]], 20.0, opacity, [0.0, 1.0, 0.0])
         };
         let alpha = |strokes: Vec<Stroke>, x: f32| {
-            let d = Drawing {
-                strokes,
-                ..Drawing::default()
-            };
+            let d = Drawing { strokes };
             let r = DrawingRaster::build(&d, 100, 100).unwrap();
             r.view().sample(x, 50.0).map_or(0.0, |c| c[3])
         };
@@ -820,7 +818,6 @@ mod tests {
         let across = stroke(vec![[0.5, 0.2], [0.5, 0.8]], 20.0, 1.0, [1.0, 0.0, 0.0]);
         let mut d = Drawing {
             strokes: vec![paint, across.clone()],
-            ..Drawing::default()
         };
         let mut cache = DrawingLayerCache::new(100, 100);
         cache.sync(&d);
@@ -840,7 +837,6 @@ mod tests {
         let s2 = stroke(vec![[0.7, 0.7], [0.6, 0.2]], 16.0, 0.5, [0.0, 0.0, 1.0]);
         let mut d = Drawing {
             strokes: vec![s1.clone()],
-            ..Drawing::default()
         };
         cache.sync(&d);
         d.strokes.push(s2);
@@ -862,10 +858,7 @@ mod tests {
     }
 
     fn alpha_at(strokes: Vec<Stroke>, x: f32, y: f32) -> f32 {
-        let d = Drawing {
-            strokes,
-            ..Drawing::default()
-        };
+        let d = Drawing { strokes };
         let r = DrawingRaster::build(&d, 100, 100).unwrap();
         r.view().sample(x, y).map_or(0.0, |c| c[3])
     }
@@ -878,6 +871,35 @@ mod tests {
         assert_eq!(alpha_at(r(), 40.5, 80.5), 0.0);
         let edge = alpha_at(r(), 60.5, 50.5);
         assert!((edge - 0.5).abs() < 0.02, "a half-covered pixel got {edge}");
+    }
+
+    #[test]
+    fn an_outlined_rect_has_square_corners_inside_the_box_it_was_dragged_to() {
+        let r = |fill| vec![shape(Shape::Rect, fill, [0.2, 0.2], [0.8, 0.8])];
+        assert_eq!(alpha_at(r(false), 20.5, 20.5), 1.0, "the corner is rounded");
+        assert_eq!(alpha_at(r(false), 79.5, 79.5), 1.0, "the corner is rounded");
+        for fill in [false, true] {
+            assert_eq!(
+                alpha_at(r(fill), 19.5, 50.5),
+                0.0,
+                "fill {fill} spilled left"
+            );
+            assert_eq!(
+                alpha_at(r(fill), 80.5, 50.5),
+                0.0,
+                "fill {fill} spilled right"
+            );
+        }
+        assert_eq!(
+            alpha_at(r(false), 23.5, 50.5),
+            1.0,
+            "the outline is not 4px wide"
+        );
+        assert_eq!(
+            alpha_at(r(false), 24.5, 50.5),
+            0.0,
+            "the outline is not 4px wide"
+        );
     }
 
     #[test]
@@ -943,7 +965,6 @@ mod tests {
         let under = stroke(vec![[0.1, 0.5], [0.9, 0.5]], 10.0, 1.0, [1.0, 0.0, 0.0]);
         let mut d = Drawing {
             strokes: vec![under, shape(Shape::Rect, true, [0.3, 0.3], [0.3, 0.3])],
-            ..Drawing::default()
         };
         let mut cache = DrawingLayerCache::new(200, 200);
         cache.sync(&d);

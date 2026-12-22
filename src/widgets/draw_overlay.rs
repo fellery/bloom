@@ -39,6 +39,7 @@ use iced::{Color, Element, Event, Length, Point, Rectangle, Renderer, Size, Them
 
 use crate::app::{EditMsg, Message};
 use crate::modifiers::ModifierParam;
+use crate::modifiers::kinds::Pen;
 use crate::wgpu::view_program::ViewProgram;
 use crate::widgets::viewport_nav::{self, NavState};
 
@@ -65,8 +66,7 @@ struct State {
 pub struct DrawOverlay {
     program: ViewProgram,
     modifier_idx: usize,
-    brush_size: f32,
-    color: [f32; 3],
+    pen: Pen,
     last_point: Option<[f32; 2]>,
     erasing: bool,
     shapes: bool,
@@ -76,15 +76,13 @@ impl DrawOverlay {
     pub fn new(
         program: ViewProgram,
         modifier_idx: usize,
-        brush_size: f32,
-        color: [f32; 3],
+        pen: Pen,
         last_point: Option<[f32; 2]>,
     ) -> Self {
         Self {
             program,
             modifier_idx,
-            brush_size,
-            color,
+            pen,
             last_point,
             erasing: false,
             shapes: false,
@@ -118,7 +116,7 @@ impl DrawOverlay {
     fn brush_screen_radius(&self, uv: Vec2) -> Option<f32> {
         let len = self
             .program
-            .stage_length_on_screen(self.modifier_idx, uv, self.brush_size)?;
+            .stage_length_on_screen(self.modifier_idx, uv, self.pen.size)?;
         Some((len * 0.5).max(1.0))
     }
 
@@ -219,9 +217,9 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
                     _ => [uv.x, uv.y],
                 };
                 let begin = if self.erasing {
-                    ModifierParam::DrawingEraseStart(start)
+                    ModifierParam::DrawingEraseStart(start, self.pen)
                 } else {
-                    ModifierParam::DrawingStrokeStart(start)
+                    ModifierParam::DrawingStrokeStart(start, self.pen)
                 };
                 shell.publish(EditMsg::Update(self.modifier_idx, begin).into());
                 if start != [uv.x, uv.y] {
@@ -249,7 +247,7 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
                             shell.publish(
                                 EditMsg::Update(
                                     self.modifier_idx,
-                                    ModifierParam::DrawingShapeStart(from),
+                                    ModifierParam::DrawingShapeStart(from, self.pen),
                                 )
                                 .into(),
                             );
@@ -351,9 +349,9 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
             }
         } else {
             Stroke::default().with_color(Color::from_rgb(
-                self.color[0],
-                self.color[1],
-                self.color[2],
+                self.pen.color[0],
+                self.pen.color[1],
+                self.pen.color[2],
             ))
         };
         frame.stroke(&circle, ring.with_width(1.0));
@@ -389,6 +387,14 @@ mod tests {
         p
     }
 
+    fn pen() -> Pen {
+        Pen {
+            size: 10.0,
+            color: [1.0; 3],
+            ..Pen::default()
+        }
+    }
+
     fn params(msgs: Vec<Message>) -> Vec<ModifierParam> {
         msgs.into_iter()
             .filter_map(|m| match m {
@@ -404,26 +410,26 @@ mod tests {
         let at = p.image_uv_to_screen(vec2(0.75, 0.5)).unwrap();
         let at = Point::new(at.x, at.y);
         let mut h = Harness::new(
-            DrawOverlay::new(p.clone(), 0, 10.0, [1.0; 3], Some([0.25, 0.5])),
+            DrawOverlay::new(p.clone(), 0, pen(), Some([0.25, 0.5])),
             Size::new(400.0, 300.0),
         );
         h.modifiers(keyboard::Modifiers::SHIFT);
         let sent = params(h.click(at));
         assert!(
             matches!(sent.as_slice(), [
-                ModifierParam::DrawingStrokeStart([0.25, 0.5]),
+                ModifierParam::DrawingStrokeStart([0.25, 0.5], _),
                 ModifierParam::DrawingStrokeExtend([x, _]),
             ] if (x - 0.75).abs() < 1e-3),
             "{sent:?}"
         );
 
         let mut h = Harness::new(
-            DrawOverlay::new(p, 0, 10.0, [1.0; 3], Some([0.25, 0.5])),
+            DrawOverlay::new(p, 0, pen(), Some([0.25, 0.5])),
             Size::new(400.0, 300.0),
         );
         let sent = params(h.click(at));
         assert!(
-            matches!(sent.as_slice(), [ModifierParam::DrawingStrokeStart([x, _])] if (x - 0.75).abs() < 1e-3),
+            matches!(sent.as_slice(), [ModifierParam::DrawingStrokeStart([x, _], _)] if (x - 0.75).abs() < 1e-3),
             "a plain click must start a new stroke where it lands: {sent:?}"
         );
     }
@@ -431,7 +437,7 @@ mod tests {
     #[test]
     fn alt_click_picks_a_color_instead_of_painting() {
         let mut h = Harness::new(
-            DrawOverlay::new(program(), 0, 10.0, [1.0; 3], None),
+            DrawOverlay::new(program(), 0, pen(), None),
             Size::new(400.0, 300.0),
         );
         h.modifiers(keyboard::Modifiers::ALT);
@@ -447,7 +453,7 @@ mod tests {
     #[test]
     fn a_shape_starts_on_the_first_move_and_follows_shift() {
         let mut h = Harness::new(
-            DrawOverlay::new(program(), 0, 10.0, [1.0; 3], None).shapes(true),
+            DrawOverlay::new(program(), 0, pen(), None).shapes(true),
             Size::new(400.0, 300.0),
         );
         assert_eq!(h.interaction(h.center()), mouse::Interaction::Crosshair);
@@ -463,7 +469,7 @@ mod tests {
             matches!(
                 sent.as_slice(),
                 [
-                    ModifierParam::DrawingShapeStart([x0, _]),
+                    ModifierParam::DrawingShapeStart([x0, _], _),
                     ModifierParam::DrawingShapeEnd([x1, _], false)
                 ] if (x0 - 0.5).abs() < 1e-3 && (x1 - 0.6).abs() < 1e-3
             ),
@@ -487,7 +493,7 @@ mod tests {
     #[test]
     fn the_eraser_starts_erase_strokes_even_with_alt_held() {
         let mut h = Harness::new(
-            DrawOverlay::new(program(), 0, 10.0, [1.0; 3], None).erasing(true),
+            DrawOverlay::new(program(), 0, pen(), None).erasing(true),
             Size::new(400.0, 300.0),
         );
         h.modifiers(keyboard::Modifiers::ALT);
@@ -498,7 +504,7 @@ mod tests {
                 sent.as_slice(),
                 [Message::Edit(EditMsg::Update(
                     0,
-                    ModifierParam::DrawingEraseStart(_)
+                    ModifierParam::DrawingEraseStart(..)
                 ))]
             ),
             "{sent:?}"
@@ -508,7 +514,7 @@ mod tests {
     #[test]
     fn the_arrow_hides_while_the_brush_circle_stands_in_for_it() {
         let h = Harness::new(
-            DrawOverlay::new(program(), 0, 10.0, [1.0; 3], None),
+            DrawOverlay::new(program(), 0, pen(), None),
             Size::new(400.0, 300.0),
         );
         assert_eq!(h.interaction(h.center()), mouse::Interaction::Hidden);

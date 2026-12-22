@@ -64,7 +64,7 @@ use crate::{
     components::notifications::Notification,
     modifiers::{
         Modifier, ModifierKind, ModifierParam, ModifierType,
-        kinds::{Crop, CropRatio, Drawing, Text, fit_aspect},
+        kinds::{Crop, CropRatio, Drawing, Pen, Text, fit_aspect},
         tool_target,
     },
     wgpu::view_program::ViewProgram,
@@ -102,6 +102,7 @@ pub enum EditMsg {
     ResetModifier(usize),
     PickColor(usize, f32, f32),
     PasteStack(Vec<Modifier>, (u32, u32)),
+    SetPen(Pen),
     Undo,
     Redo,
 }
@@ -114,6 +115,7 @@ pub struct EditState {
     pub tool_crop: Option<usize>,
     pub crop_before: Option<(usize, Crop)>,
     pub history: History,
+    pub pen: Pen,
 }
 
 impl Default for EditState {
@@ -126,6 +128,7 @@ impl Default for EditState {
             tool_crop: None,
             crop_before: None,
             history: History::default(),
+            pen: Pen::default(),
         }
     }
 }
@@ -139,6 +142,7 @@ fn records(msg: &EditMsg) -> bool {
             | EditMsg::ClearActive
             | EditMsg::DragStart(_)
             | EditMsg::DragHover(_)
+            | EditMsg::SetPen(_)
             | EditMsg::Undo
             | EditMsg::Redo
     )
@@ -148,9 +152,9 @@ fn coalesce_key(msg: &EditMsg) -> Option<Coalesce> {
     match msg {
         EditMsg::Update(
             i,
-            ModifierParam::DrawingStrokeStart(_)
-            | ModifierParam::DrawingEraseStart(_)
-            | ModifierParam::DrawingShapeStart(_),
+            ModifierParam::DrawingStrokeStart(..)
+            | ModifierParam::DrawingEraseStart(..)
+            | ModifierParam::DrawingShapeStart(..),
         ) => Some(Coalesce::StrokeStart(*i)),
         EditMsg::Update(i, ModifierParam::DrawingShapeEnd(..)) => Some(Coalesce::Stroke(*i)),
         EditMsg::Update(i, ModifierParam::DrawingStrokeExtend(_)) => Some(Coalesce::Stroke(*i)),
@@ -457,9 +461,9 @@ fn update_inner(
         EditMsg::Update(i, param) => {
             let stroke_edit = matches!(
                 param,
-                ModifierParam::DrawingStrokeStart(_)
-                    | ModifierParam::DrawingEraseStart(_)
-                    | ModifierParam::DrawingShapeStart(_)
+                ModifierParam::DrawingStrokeStart(..)
+                    | ModifierParam::DrawingEraseStart(..)
+                    | ModifierParam::DrawingShapeStart(..)
                     | ModifierParam::DrawingShapeEnd(..)
                     | ModifierParam::DrawingStrokeExtend(_)
             );
@@ -603,12 +607,19 @@ fn update_inner(
                 return Task::none();
             };
             let rgb = [r, g, b].map(|c| c as f32 / 255.0);
-            let param = match program.modifiers.get(i).map(|m| &m.kind) {
-                Some(ModifierKind::Drawing(_)) => ModifierParam::DrawingColor(rgb),
-                Some(ModifierKind::Text(_)) => ModifierParam::TextColor(rgb),
-                _ => return Task::none(),
+            return match program.modifiers.get(i).map(|m| &m.kind) {
+                Some(ModifierKind::Drawing(_)) => {
+                    state.pen.color = rgb;
+                    Task::none()
+                }
+                Some(ModifierKind::Text(_)) => update_inner(
+                    state,
+                    program,
+                    timed,
+                    EditMsg::Update(i, ModifierParam::TextColor(rgb)),
+                ),
+                _ => Task::none(),
             };
-            return update_inner(state, program, timed, EditMsg::Update(i, param));
         }
         EditMsg::PasteStack(stack, source) => {
             let _ = update_inner(state, program, timed, EditMsg::SelectTool(Tool::Select));
@@ -617,6 +628,7 @@ fn update_inner(
             state.crop_before = None;
             program.paste_stack(stack, source);
         }
+        EditMsg::SetPen(pen) => state.pen = pen,
         EditMsg::Undo | EditMsg::Redo => {}
     }
     Task::none()
@@ -1352,40 +1364,42 @@ mod undo_tests {
         ] {
             p.modifiers_mut().push(Modifier::new(kind));
         }
-        let color = |p: &ViewProgram, i: usize| match &p.modifiers[i].kind {
-            ModifierKind::Drawing(d) => d.color,
+        let text_color = |p: &ViewProgram| match &p.modifiers[1].kind {
             ModifierKind::Text(t) => [t.r, t.g, t.b],
             _ => unreachable!(),
         };
         let mut st = EditState::default();
-        let before = color(&p, 0);
+        let untouched = stack_hash(&p.modifiers);
         run(&mut st, &mut p, [EditMsg::PickColor(0, 400.0, 300.0)]);
         let want = [40.0, 160.0, 90.0].map(|c: f32| c / 255.0);
         assert_eq!(
-            color(&p, 0),
-            want,
-            "the brush did not take the color under the cursor"
+            st.pen.color, want,
+            "the pen did not take the color under the cursor"
         );
-        run(&mut st, &mut p, [EditMsg::PickColor(1, 400.0, 300.0)]);
-        assert_eq!(color(&p, 1), want);
-
-        run(&mut st, &mut p, [EditMsg::Undo, EditMsg::Undo]);
-        assert_eq!(color(&p, 0), before, "a pick should undo like any edit");
-
-        let edited = stack_hash(&p.modifiers);
-        run(&mut st, &mut p, [EditMsg::PickColor(0, -5.0, -5.0)]);
         assert_eq!(
             stack_hash(&p.modifiers),
-            edited,
-            "a pick off the image changed the color"
+            untouched,
+            "picking a pen color edited the layer"
         );
+        let before = text_color(&p);
+        run(&mut st, &mut p, [EditMsg::PickColor(1, 400.0, 300.0)]);
+        assert_eq!(text_color(&p), want);
+        run(&mut st, &mut p, [EditMsg::Undo]);
+        assert_eq!(
+            text_color(&p),
+            before,
+            "a text pick should undo like any edit"
+        );
+
+        run(&mut st, &mut p, [EditMsg::PickColor(0, -5.0, -5.0)]);
+        assert_eq!(st.pen.color, want, "a pick off the image changed the color");
 
         p.modifiers_mut().insert(
             0,
             Modifier::new(ModifierKind::Exposure(Exposure { exposure: -2.0 })),
         );
         run(&mut st, &mut p, [EditMsg::PickColor(1, 400.0, 300.0)]);
-        let picked = color(&p, 1);
+        let picked = st.pen.color;
         assert!(
             picked[1] < want[1] * 0.5,
             "the pick read the file, not the edited picture on screen: {picked:?}"
@@ -1405,7 +1419,7 @@ mod undo_tests {
                 &mut st,
                 &mut p,
                 [
-                    EditMsg::Update(0, ModifierParam::DrawingStrokeStart(start)),
+                    EditMsg::Update(0, ModifierParam::DrawingStrokeStart(start, Pen::default())),
                     EditMsg::Update(0, ModifierParam::DrawingStrokeExtend([0.2, 0.2])),
                     EditMsg::Update(0, ModifierParam::DrawingStrokeExtend([0.3, 0.3])),
                 ],
@@ -1430,8 +1444,9 @@ mod undo_tests {
         run(
             &mut st,
             &mut p,
-            [[0.1, 0.1], [0.9, 0.9]]
-                .map(|at| EditMsg::Update(0, ModifierParam::DrawingStrokeStart(at))),
+            [[0.1, 0.1], [0.9, 0.9]].map(|at| {
+                EditMsg::Update(0, ModifierParam::DrawingStrokeStart(at, Pen::default()))
+            }),
         );
         run(&mut st, &mut p, [EditMsg::Undo]);
         assert_eq!(strokes(&p), 1, "two quick dots merged into one undo step");

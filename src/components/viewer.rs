@@ -50,6 +50,7 @@ pub struct ViewerCtx<'a> {
     pub notifs: &'a [NotificationEntry],
     pub pixel_preview_size: u32,
     pub selected_tool: &'a Tool,
+    pub pen: crate::modifiers::kinds::Pen,
     pub keymap: &'a Keymap,
     pub modifiers: &'a [Modifier],
     pub active_modifier: Option<usize>,
@@ -144,7 +145,7 @@ pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
         {
             let last = d.strokes.last().and_then(|s| s.points.last().copied());
             layers.push(
-                DrawOverlay::new(ctx.program.clone(), i, d.size, d.color, last)
+                DrawOverlay::new(ctx.program.clone(), i, ctx.pen, last)
                     .erasing(ctx.selected_tool == &Tool::Erase)
                     .shapes(ctx.selected_tool == &Tool::Shape)
                     .into(),
@@ -259,6 +260,7 @@ pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
         content = content.push(vertical_hairline());
         content = content.push(edit_panel::view(
             ctx.selected_tool,
+            ctx.pen,
             ctx.keymap,
             ctx.modifiers,
             ctx.active_modifier,

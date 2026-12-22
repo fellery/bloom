@@ -3727,7 +3727,6 @@ mod raster_cache_tests {
                     opacity: 1.0,
                     color: [1.0, 0.0, 0.0],
                 }],
-                ..Default::default()
             })));
         p.modifiers_mut()
             .push(Modifier::new(ModifierKind::Text(Text {

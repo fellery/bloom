@@ -1037,40 +1037,17 @@ impl App {
         }
     }
 
-    fn draw_target(&self) -> Option<(usize, &crate::modifiers::kinds::Drawing)> {
-        use crate::modifiers::ModifierKind;
+    fn adjust_brush_size(&mut self, dir: f32) -> Task<Message> {
         if !matches!(
             self.edit.selected_tool,
             Tool::Draw | Tool::Erase | Tool::Shape
         ) {
-            return None;
-        }
-        let is_drawing = |i: usize| {
-            self.program
-                .modifiers
-                .get(i)
-                .is_some_and(|m| m.enabled && matches!(m.kind, ModifierKind::Drawing(_)))
-        };
-        let idx = self.edit.active.filter(|i| is_drawing(*i)).or_else(|| {
-            self.program
-                .modifiers
-                .iter()
-                .rposition(|m| m.enabled && matches!(m.kind, ModifierKind::Drawing(_)))
-        })?;
-        match &self.program.modifiers[idx].kind {
-            ModifierKind::Drawing(d) => Some((idx, d)),
-            _ => None,
-        }
-    }
-
-    fn adjust_brush_size(&mut self, dir: f32) -> Task<Message> {
-        use crate::modifiers::ModifierParam;
-        let Some((idx, d)) = self.draw_target() else {
             return Task::none();
-        };
-        let step = (d.size * 0.1).max(1.0);
-        let size = (d.size + dir * step).round().clamp(1.0, 65536.0);
-        Task::done(EditMsg::Update(idx, ModifierParam::DrawingSize(size)).into())
+        }
+        let mut pen = self.edit.pen;
+        let step = (pen.size * 0.1).max(1.0);
+        pen.size = (pen.size + dir * step).round().clamp(1.0, 65536.0);
+        Task::done(EditMsg::SetPen(pen).into())
     }
 
     pub fn view(&self) -> Element<'_, Message> {
@@ -1096,6 +1073,7 @@ impl App {
             notifs: &self.notifications,
             pixel_preview_size: self.config.pixel_preview_size,
             selected_tool: &self.edit.selected_tool,
+            pen: self.edit.pen,
             keymap: &self.config.keymap,
             modifiers: &self.program.modifiers,
             active_modifier: self.edit.active,
@@ -1434,7 +1412,10 @@ mod tests {
 
     #[test]
     fn u_opens_the_shape_tool_and_one_undo_takes_back_a_whole_drag() {
-        use crate::modifiers::{ModifierKind, ModifierParam, kinds::Shape};
+        use crate::modifiers::{
+            ModifierKind, ModifierParam,
+            kinds::{Pen, Shape},
+        };
         let dir = folder("shapes", &["a.png"]);
         let mut app = app();
         open(&mut app, dir.join("a.png"), image(40, 40));
@@ -1449,8 +1430,18 @@ mod tests {
             app.program.modifiers.as_slice(),
             [m] if matches!(m.kind, ModifierKind::Drawing(_))
         ));
-        let _ = app.update(EditMsg::Update(0, ModifierParam::DrawingShape(Shape::Ellipse)).into());
-        let _ = app.update(EditMsg::Update(0, ModifierParam::DrawingShapeStart([0.2, 0.2])).into());
+        let pen = Pen {
+            shape: Shape::Ellipse,
+            ..app.edit.pen
+        };
+        let _ = app.update(EditMsg::SetPen(pen).into());
+        let _ = app.update(
+            EditMsg::Update(
+                0,
+                ModifierParam::DrawingShapeStart([0.2, 0.2], app.edit.pen),
+            )
+            .into(),
+        );
         for end in [[0.4, 0.4], [0.6, 0.5], [0.7, 0.8]] {
             let _ =
                 app.update(EditMsg::Update(0, ModifierParam::DrawingShapeEnd(end, false)).into());
@@ -1467,7 +1458,7 @@ mod tests {
         };
         assert!(d.strokes.is_empty(), "undo left part of the drag behind");
         assert_eq!(
-            d.shape,
+            app.edit.pen.shape,
             Shape::Ellipse,
             "undo also took back the shape choice"
         );
@@ -1475,8 +1466,63 @@ mod tests {
     }
 
     #[test]
+    fn pen_settings_are_not_edits_and_follow_the_brackets() {
+        use crate::modifiers::{ModifierKind, ModifierParam, kinds::Pen};
+        let dir = folder("pen", &["a.png", "b.png"]);
+        let mut app = app();
+        open(&mut app, dir.join("a.png"), image(40, 40));
+        let press = |app: &mut App, code| {
+            for msg in messages(app.handle_key(Physical::Code(code), keyboard::Modifiers::empty()))
+            {
+                let _ = app.update(msg);
+            }
+        };
+        press(&mut app, keyboard::key::Code::BracketRight);
+        assert_eq!(
+            app.edit.pen,
+            Pen::default(),
+            "] changed the pen outside a paint tool"
+        );
+
+        let _ = app.update(EditMsg::SelectTool(Tool::Draw).into());
+        press(&mut app, keyboard::key::Code::BracketRight);
+        assert!(
+            app.edit.pen.size > Pen::default().size,
+            "] did not grow the brush"
+        );
+        let _ = app.update(
+            EditMsg::Update(
+                0,
+                ModifierParam::DrawingStrokeStart([0.5, 0.5], app.edit.pen),
+            )
+            .into(),
+        );
+        let pen = Pen {
+            opacity: 0.3,
+            ..app.edit.pen
+        };
+        let _ = app.update(EditMsg::SetPen(pen).into());
+        let _ = app.update(EditMsg::Undo.into());
+        let ModifierKind::Drawing(d) = &app.program.modifiers[0].kind else {
+            panic!("no drawing");
+        };
+        assert!(
+            d.strokes.is_empty(),
+            "the first undo after a pen change did not take back the stroke"
+        );
+        assert_eq!(app.edit.pen.opacity, 0.3, "undo reverted a pen setting");
+
+        open(&mut app, dir.join("b.png"), image(40, 40));
+        assert_eq!(
+            app.edit.pen.opacity, 0.3,
+            "the pen did not carry to the next image"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn x_picks_the_eraser_tool_which_rubs_out_strokes() {
-        use crate::modifiers::{ModifierKind, ModifierParam};
+        use crate::modifiers::{ModifierKind, ModifierParam, kinds::Pen};
         let dir = folder("eraser", &["a.png"]);
         let mut app = app();
         open(&mut app, dir.join("a.png"), image(40, 40));
@@ -1495,13 +1541,24 @@ mod tests {
         );
 
         let _ = app.update(EditMsg::SelectTool(Tool::Draw).into());
-        let _ =
-            app.update(EditMsg::Update(0, ModifierParam::DrawingStrokeStart([0.5, 0.5])).into());
+        let _ = app.update(
+            EditMsg::Update(
+                0,
+                ModifierParam::DrawingStrokeStart([0.5, 0.5], Pen::default()),
+            )
+            .into(),
+        );
         let _ = app.update(EditMsg::SelectTool(Tool::Select).into());
         press_x(&mut app);
         assert_eq!(app.edit.selected_tool, Tool::Erase);
         assert_eq!(app.edit.active, Some(0), "the eraser lost the drawing");
-        let _ = app.update(EditMsg::Update(0, ModifierParam::DrawingEraseStart([0.2, 0.2])).into());
+        let _ = app.update(
+            EditMsg::Update(
+                0,
+                ModifierParam::DrawingEraseStart([0.2, 0.2], Pen::default()),
+            )
+            .into(),
+        );
         let ModifierKind::Drawing(d) = &app.program.modifiers[0].kind else {
             panic!("no drawing");
         };
@@ -1668,7 +1725,7 @@ mod tests {
 
     #[test]
     fn a_card_reset_restores_the_defaults_and_keeps_the_card_as_it_was() {
-        use crate::modifiers::{ModifierKind, ModifierParam, ModifierType};
+        use crate::modifiers::{ModifierKind, ModifierParam, ModifierType, kinds::Pen};
         let dir = folder("cardreset", &["a.png"]);
         let mut app = app();
         open(&mut app, dir.join("a.png"), image(40, 30));
@@ -1688,8 +1745,13 @@ mod tests {
 
         let _ = app.update(EditMsg::Add(ModifierType::Drawing).into());
         let d = app.program.modifiers.len() - 1;
-        let _ =
-            app.update(EditMsg::Update(d, ModifierParam::DrawingStrokeStart([0.5, 0.5])).into());
+        let _ = app.update(
+            EditMsg::Update(
+                d,
+                ModifierParam::DrawingStrokeStart([0.5, 0.5], Pen::default()),
+            )
+            .into(),
+        );
         assert!(app.program.modifiers[d].kind.can_reset());
         let _ = app.update(EditMsg::ResetModifier(d).into());
         assert!(

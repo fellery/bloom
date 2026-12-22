@@ -818,7 +818,6 @@ mod tests {
                 opacity: 1.0,
                 color: [1.0, 0.0, 0.0],
             }],
-            ..Drawing::default()
         };
         let data = ExportData {
             source: ExportSource::Frames {

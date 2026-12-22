@@ -307,7 +307,6 @@ mod tests {
                     color: [1.0, 1.0, 0.0],
                 },
             ],
-            ..Default::default()
         };
         let modifiers = vec![Modifier::new(ModifierKind::Drawing(drawing.clone()))];
 

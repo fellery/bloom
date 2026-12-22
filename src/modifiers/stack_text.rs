@@ -86,7 +86,6 @@ mod tests {
                 color: [0.1, 0.2, 0.3],
                 erase: true,
             }],
-            ..Drawing::default()
         })));
         stack.push(Modifier::new(ModifierKind::Text(Text {
             content: "two \"quoted\"\nlines".into(),

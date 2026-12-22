@@ -1938,7 +1938,6 @@ mod resize_apron_tests {
                     opacity: 1.0,
                     color: [1.0, 0.0, 0.0],
                 }],
-                ..Default::default()
             }))
         };
 
@@ -2024,7 +2023,6 @@ mod resize_apron_tests {
                     opacity: 1.0,
                     color: [1.0, 0.0, 0.0],
                 }],
-                ..Default::default()
             })),
         ];
         let src = vec![0u8; (W * H * 4) as usize];
@@ -2092,7 +2090,6 @@ mod resize_apron_tests {
                     opacity: 1.0,
                     color: [1.0, 0.0, 0.0],
                 }],
-                ..Default::default()
             })),
         ];
 

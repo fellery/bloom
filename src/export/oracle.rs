@@ -312,7 +312,6 @@ mod tests {
                     opacity: 0.9,
                     color: [0.1, 0.6, 1.0],
                 }],
-                ..Drawing::default()
             }))],
             0xcb24d1f0942e90cf,
         );

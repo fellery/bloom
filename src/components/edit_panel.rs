@@ -1,14 +1,21 @@
-//! The edit sidebar: the tool strip plus the modifier stack below it.
+//! The edit sidebar: the tool strip plus the modifier stack beside it.
+//!
+//! While a painting tool is active, its options sit above the stack. They set
+//! the pen for the next stroke or shape, not the drawing layer, so they are not
+//! edits: changing them is not undone, and they carry over to the next image.
 
 use iced::widget::tooltip::Position;
-use iced::widget::{Space, container, row};
+use iced::widget::{Space, column, container, row, text};
 use iced::{Element, Length};
 
 use crate::app::{EditMsg, Message, Tool};
 use crate::components::modifier_stack;
 use crate::keybinds::{Action, Keymap};
-use crate::modifiers::{Modifier, ViewCtx};
-use crate::styles::{EDIT_PANEL_WIDTH, HAIRLINE, PAD, bar_style, panel_divider_style};
+use crate::modifiers::{Modifier, ViewCtx, kinds::Pen};
+use crate::styles::{
+    EDIT_PANEL_WIDTH, HAIRLINE, MONO_MEDIUM, PAD, bar_style, modifier_card_style,
+    panel_divider_style,
+};
 use crate::ui::{svg_button_active, svg_button_plain, with_tooltip_key};
 
 fn tool_button<'a>(icon: &'static [u8], tool: Tool, selected_tool: &Tool) -> Element<'a, Message> {
@@ -20,9 +27,32 @@ fn tool_button<'a>(icon: &'static [u8], tool: Tool, selected_tool: &Tool) -> Ele
     }
 }
 
+pub fn tool_options<'a>(tool: &Tool, pen: Pen) -> Option<Element<'a, Message>> {
+    let (title, erasing, shapes) = match tool {
+        Tool::Draw => ("BRUSH", false, false),
+        Tool::Erase => ("ERASER", true, false),
+        Tool::Shape => ("SHAPES", false, true),
+        _ => return None,
+    };
+    Some(
+        container(
+            column![
+                text(title).size(10).font(MONO_MEDIUM),
+                pen.options(erasing, shapes)
+            ]
+            .spacing(6),
+        )
+        .padding([6.0, PAD])
+        .width(Length::Fill)
+        .style(modifier_card_style)
+        .into(),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn view<'a>(
     selected_tool: &Tool,
+    pen: Pen,
     keymap: &Keymap,
     modifiers: &'a [Modifier],
     active_modifier: Option<usize>,
@@ -31,8 +61,6 @@ pub fn view<'a>(
     ctx: ViewCtx,
     timed: bool,
 ) -> Element<'a, Message> {
-    use iced::widget::column;
-
     let tool_strip = container(
         column![
             with_tooltip_key(
@@ -113,16 +141,19 @@ pub fn view<'a>(
         .height(Length::Fill)
         .style(panel_divider_style);
 
-    let stack = container(modifier_stack::view(
+    let mut side = column![];
+    if let Some(options) = tool_options(selected_tool, pen) {
+        side = side.push(container(options).padding([PAD, PAD]));
+    }
+    side = side.push(modifier_stack::view(
         modifiers,
         active_modifier,
         dragging_modifier,
         drag_hover_target,
         ctx,
         timed,
-    ))
-    .width(Length::Fill)
-    .height(Length::Fill);
+    ));
+    let stack = container(side).width(Length::Fill).height(Length::Fill);
 
     container(row![tool_strip, divider, stack].height(Length::Fill))
         .style(bar_style)
