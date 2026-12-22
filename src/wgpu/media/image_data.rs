@@ -11,6 +11,11 @@
 //! when selecting a different image, so it never lowers the peak for the image
 //! being viewed.
 //!
+//! JPEG XL is read through its stream, whose channels follow pixel_format:
+//! one for grey, two with alpha, and CMYK's black before any alpha. Indexing
+//! three color channels regardless panicked on every grayscale file and read
+//! the black channel of a CMYK one as alpha.
+//!
 //! Camera orientation is applied at load: the image crate's decode() and
 //! rawler's develop both return sensor-oriented pixels, so a portrait photo
 //! showed on its side. JPEG XL and HEIF decoders already apply it themselves.
@@ -261,29 +266,31 @@ impl ImageData {
     }
 
     pub fn load_jxl(path: &Path) -> Result<Self, ImageError> {
+        use jxl_oxide::PixelFormat;
         let image =
             JxlImage::open_with_defaults(path).map_err(|e| ImageError::IoError(Error::other(e)))?;
-        let width = image.width();
-        let height = image.height();
+        let format = image.pixel_format();
         let render = image
             .render_frame(0)
             .map_err(|e| ImageError::IoError(Error::other(e)))?;
 
-        let fb = render.image_all_channels();
-        let channels = fb.channels();
-        let buf = fb.buf();
+        let mut stream = render.stream();
+        let (width, height) = (stream.width(), stream.height());
+        let channels = stream.channels() as usize;
+        let mut buf = vec![0f32; width as usize * height as usize * channels];
+        stream.write_to_buffer(&mut buf);
 
-        let pixel_count = width as usize * height as usize;
-        let mut pixels = Vec::with_capacity(pixel_count * 4);
-        for chunk in buf.chunks_exact(channels) {
-            pixels.push((chunk[0].clamp(0.0, 1.0) * 255.0) as u8);
-            pixels.push((chunk[1].clamp(0.0, 1.0) * 255.0) as u8);
-            pixels.push((chunk[2].clamp(0.0, 1.0) * 255.0) as u8);
-            pixels.push(if channels >= 4 {
-                (chunk[3].clamp(0.0, 1.0) * 255.0) as u8
-            } else {
-                255
-            });
+        let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+        let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+        for c in buf.chunks_exact(channels) {
+            let (rgb, alpha) = match format {
+                PixelFormat::Gray => ([c[0]; 3], None),
+                PixelFormat::Graya => ([c[0]; 3], Some(c[1])),
+                PixelFormat::Rgb | PixelFormat::Cmyk => ([c[0], c[1], c[2]], None),
+                PixelFormat::Rgba => ([c[0], c[1], c[2]], Some(c[3])),
+                PixelFormat::Cmyka => ([c[0], c[1], c[2]], Some(c[4])),
+            };
+            pixels.extend_from_slice(&[q(rgb[0]), q(rgb[1]), q(rgb[2]), alpha.map_or(255, q)]);
         }
 
         Ok(Self::new(pixels, width, height))
@@ -1140,5 +1147,63 @@ mod tests {
             "turning clockwise puts the red left half on top, got top {top:?} \
              bottom {bottom:?}"
         );
+    }
+
+    const GRAY_JXL: &[u8] = &[
+        0xff, 0x0a, 0x41, 0x40, 0x52, 0xdc, 0x08, 0x00, 0x13, 0x88, 0x02, 0x00, 0x58, 0x00, 0xb5,
+        0x9f, 0xe0, 0x25, 0x8c, 0xcd, 0xf6, 0xc2, 0x20, 0x21, 0xe1, 0xac, 0x61, 0x68, 0x37, 0x07,
+        0x86, 0x21, 0x46, 0x95, 0x24, 0x00,
+    ];
+
+    const GRAY_ALPHA_JXL: &[u8] = &[
+        0xff, 0x0a, 0x41, 0xc0, 0xa6, 0xb8, 0x11, 0x00, 0x4c, 0x80, 0x28, 0x00, 0x8c, 0x00, 0xb5,
+        0x9f, 0xe0, 0x25, 0x8c, 0xcd, 0xf6, 0x5c, 0x28, 0x18, 0x24, 0x24, 0x9c, 0x31, 0xc6, 0xc5,
+        0x63, 0x9e, 0xf9, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xcd, 0x81, 0x61, 0x08,
+        0xa5, 0x4a, 0x12, 0x00,
+    ];
+
+    const RED_JXL: &[u8] = &[
+        0xff, 0x0a, 0x41, 0x06, 0x00, 0x13, 0x88, 0x02, 0x00, 0x68, 0x00, 0xb5, 0x9f, 0xe0, 0x25,
+        0x8c, 0xcd, 0xf6, 0xc2, 0x20, 0x21, 0xe1, 0x0c, 0x36, 0x2e, 0x7a, 0xf8, 0xe6, 0x20, 0x8d,
+        0x4b, 0x6f, 0x40, 0x42, 0x2a, 0x49, 0x00,
+    ];
+
+    #[test]
+    fn rgb_jpeg_xl_keeps_its_color() {
+        let img = load_jxl_bytes("bloom_red.jxl", RED_JXL);
+        let px = img.pixels_snapshot();
+        assert!(
+            px[0] > 240 && px[1] < 15 && px[2] < 15 && px[3] == 255,
+            "a red pixel loaded as {:?}",
+            &px[..4]
+        );
+    }
+
+    fn load_jxl_bytes(name: &str, bytes: &[u8]) -> ImageData {
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let result = ImageData::load_media(&path);
+        let _ = std::fs::remove_file(&path);
+        match result.expect("a JPEG XL must load") {
+            MediaData::Image(img) => *img,
+            _ => panic!("expected a still image"),
+        }
+    }
+
+    #[test]
+    fn grayscale_jpeg_xl_loads_as_grey() {
+        for (name, bytes, alpha) in [
+            ("bloom_gray.jxl", GRAY_JXL, 255u8),
+            ("bloom_gray_alpha.jxl", GRAY_ALPHA_JXL, 128),
+        ] {
+            let img = load_jxl_bytes(name, bytes);
+            assert_eq!((img.width, img.height), (8, 8), "{name}");
+            let px = img.pixels_snapshot();
+            let [r, g, b, a] = [px[0], px[1], px[2], px[3]];
+            assert!(
+                r == g && g == b && r.abs_diff(128) <= 2 && a.abs_diff(alpha) <= 2,
+                "{name}: a mid-grey pixel loaded as ({r},{g},{b},{a})"
+            );
+        }
     }
 }
