@@ -64,6 +64,7 @@ pub enum TransportMsg {
     ToggleMute,
     SetSpeed(Speed),
     StepSpeed(bool),
+    SpeedMenu(bool),
     ScrubStart,
     ScrubEnd,
     Tick(Instant),
@@ -72,6 +73,7 @@ pub enum TransportMsg {
 pub struct TransportState {
     pub paused: bool,
     pub scrubbing: bool,
+    pub speed_menu_open: bool,
     speed: Speed,
     #[cfg(feature = "av")]
     video: Option<VideoState>,
@@ -90,6 +92,7 @@ impl TransportState {
         Self {
             paused: false,
             scrubbing: false,
+            speed_menu_open: false,
             speed: Speed(1.0),
             #[cfg(feature = "av")]
             video: None,
@@ -541,6 +544,7 @@ pub fn update(
             }
         }
         TransportMsg::SetSpeed(speed) => state.set_speed(speed, program),
+        TransportMsg::SpeedMenu(open) => state.speed_menu_open = open,
         TransportMsg::StepSpeed(faster) => {
             let speed = step_speed(state.speed, faster);
             state.set_speed(speed, program);

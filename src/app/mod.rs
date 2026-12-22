@@ -1200,6 +1200,7 @@ impl App {
                 volume,
                 muted,
                 self.transport.speed(),
+                self.transport.speed_menu_open,
                 &self.config.keymap,
                 self.trim_handles(),
             ));

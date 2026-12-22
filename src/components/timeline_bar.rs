@@ -1,19 +1,24 @@
 //! The scrubber row shown for animations and video: timeline, transport, and
 //! the trim handles when a trim modifier is being edited, and the playback
 //! speed.
+//!
+//! The speed picker's tooltip is emptied while its menu is open. Both are
+//! overlays, and iced draws one overlay's text above the other's background,
+//! so a tooltip left showing bled through the menu. The tooltip widget itself
+//! stays, so the picker keeps its place in the tree and its menu stays open.
 
 use std::time::Duration;
 
 use iced::alignment::Vertical;
 use iced::widget::tooltip::Position;
-use iced::widget::{container, pick_list, row, text};
+use iced::widget::{Space, container, pick_list, row, text, tooltip};
 use iced::{Element, Length};
 
 use crate::app::{EditMsg, Message, SPEEDS, Speed, TransportMsg};
 use crate::keybinds::{Action, Keymap};
 use crate::modifiers::ModifierParam;
-use crate::styles::{BAR_HEIGHT, PAD, bar_style};
-use crate::ui::{format_duration, format_duration_of, svg_button, with_tooltip, with_tooltip_key};
+use crate::styles::{BAR_HEIGHT, PAD, TOOLTIP_DELAY, bar_style, tooltip_style};
+use crate::ui::{format_duration, format_duration_of, svg_button, with_tooltip_key};
 use crate::widgets::timeline::{Timeline, TrimEdge};
 use crate::widgets::value_slider::{Fmt, ValueSlider};
 
@@ -28,6 +33,7 @@ pub fn view<'a>(
     volume: Option<f32>,
     muted: bool,
     speed: Speed,
+    speed_menu_open: bool,
     keymap: &Keymap,
     trim: Option<TrimHandles>,
 ) -> Element<'a, Message> {
@@ -125,14 +131,21 @@ pub fn view<'a>(
             }
         });
 
-    let speed_picker = with_tooltip(
-        pick_list(SPEEDS, Some(speed), |s| TransportMsg::SetSpeed(s).into())
-            .text_size(11)
-            .font(crate::styles::MONO)
-            .padding([2.0, PAD]),
-        "Playback speed",
-        Position::Top,
-    );
+    let picker = pick_list(SPEEDS, Some(speed), |s| TransportMsg::SetSpeed(s).into())
+        .text_size(11)
+        .font(crate::styles::MONO)
+        .padding([2.0, PAD])
+        .on_open(TransportMsg::SpeedMenu(true).into())
+        .on_close(TransportMsg::SpeedMenu(false).into());
+    let tip: Element<'a, Message> = if speed_menu_open {
+        Space::new().into()
+    } else {
+        container(text("Playback speed").size(12))
+            .padding(PAD)
+            .style(tooltip_style)
+            .into()
+    };
+    let speed_picker = tooltip(picker, tip, Position::Top).delay(TOOLTIP_DELAY);
 
     let mut bar = row![controls, timeline, label_widget, speed_picker]
         .height(Length::Fixed(BAR_HEIGHT))
