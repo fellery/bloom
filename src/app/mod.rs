@@ -986,7 +986,7 @@ mod tests {
         let dir = folder("escape", &["a.png"]);
         let mut app = app();
         open(&mut app, dir.join("a.png"), image(40, 30));
-        let mut press = |app: &mut App| match app.unbound_key_message(esc) {
+        let press = |app: &mut App| match app.unbound_key_message(esc) {
             Some(msg) => {
                 let _ = app.update(msg);
                 true
