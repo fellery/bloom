@@ -86,7 +86,7 @@ jobs:
           - name: windows
             runner: windows-latest
           - name: macos
-            runner: macos-14
+            runner: macos-latest
     steps:
       - uses: actions/checkout@v4
 

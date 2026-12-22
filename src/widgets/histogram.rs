@@ -292,8 +292,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Histogram {
                 }
                 let mut c = if is_dark { color.dark } else { color.light };
                 c.a = BAR_ALPHA;
-                for i in 0..256usize {
-                    let h = self.data[ch][i] as f32 / max * bar_area.height;
+                for (i, &count) in self.data[ch].iter().take(256).enumerate() {
+                    let h = count as f32 / max * bar_area.height;
                     if h <= 0.0 {
                         continue;
                     }

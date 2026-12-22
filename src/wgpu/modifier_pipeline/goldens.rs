@@ -165,8 +165,8 @@ fn assemble_scaled(
     let fw = ((source.full_width as f32 * s).round() as u32).max(1);
     let fh = ((source.full_height as f32 * s).round() as u32).max(1);
     let mut full = vec![0u8; (fw * fh * 4) as usize];
-    for ti in 0..source.tiles.len() {
-        let Some(o) = mp.tile_outputs[ti].as_ref() else {
+    for slot in mp.tile_outputs.iter().take(source.tiles.len()) {
+        let Some(o) = slot.as_ref() else {
             continue;
         };
         let px = o.proc_px.expect("executor outputs always carry proc_px");
@@ -192,8 +192,8 @@ fn assemble_doc(
     dh: u32,
 ) -> Vec<u8> {
     let mut full = vec![0u8; (dw * dh * 4) as usize];
-    for ti in 0..source.tiles.len() {
-        let Some(o) = mp.tile_outputs[ti].as_ref() else {
+    for slot in mp.tile_outputs.iter().take(source.tiles.len()) {
+        let Some(o) = slot.as_ref() else {
             continue;
         };
         let px = o.proc_px.expect("executor outputs always carry proc_px");
@@ -704,8 +704,8 @@ fn a_cropped_chain_covers_its_roi_at_every_zoom() {
             converge(&mut mp, &device, &queue, &source, &chain, &label);
 
             let mut covered: Option<[f32; 4]> = None;
-            for ti in 0..source.tiles.len() {
-                let Some(o) = mp.tile_outputs[ti].as_ref() else {
+            for slot in mp.tile_outputs.iter().take(source.tiles.len()) {
+                let Some(o) = slot.as_ref() else {
                     continue;
                 };
                 let p = o.proc_px.expect("outputs carry proc_px");
@@ -1083,8 +1083,8 @@ fn run_resize_roi_golden(
     let mut max_d = 0u8;
     let mut over = 0usize;
     let mut compared = 0usize;
-    for ti in 0..source.tiles.len() {
-        let Some(o) = mp.tile_outputs[ti].as_ref() else {
+    for slot in mp.tile_outputs.iter().take(source.tiles.len()) {
+        let Some(o) = slot.as_ref() else {
             continue;
         };
         let Some(px) = o.proc_px else { continue };
@@ -1290,11 +1290,10 @@ fn assemble_output(
     out_h: u32,
 ) -> Vec<u8> {
     let mut full = vec![0u8; (out_w * out_h * 4) as usize];
-    for ti in 0..source.tiles.len() {
-        let Some(o) = mp.tile_outputs[ti].as_ref() else {
+    for (tile, slot) in source.tiles.iter().zip(&mp.tile_outputs) {
+        let Some(o) = slot.as_ref() else {
             continue;
         };
-        let tile = &source.tiles[ti];
         let px = o.proc_px.unwrap_or([
             tile.x as f32,
             tile.y as f32,

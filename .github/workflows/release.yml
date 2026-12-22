@@ -57,7 +57,7 @@ jobs:
             platform: linux-x86_64
             ext: tar.gz
           - os: macos
-            runner: macos-14
+            runner: macos-latest
             platform: macos-arm64
             ext: dmg
           - os: windows
@@ -164,8 +164,10 @@ jobs:
             echo "FFMPEG_DIR=$extracted" >> $env:GITHUB_ENV
           }
 
-      # macos-14 is arm64 only and arm64 macOS starts at 11.0, so the old
-      # 10.15 here did nothing. Pinning the real floor keeps the value honest
+      # The macOS runner is arm64 only and arm64 macOS starts at 11.0, so the
+      # old 10.15 here did nothing. The runner is macos-latest rather than a
+      # pinned image: GitHub retired macos-14 outright, refusing every job, and
+      # this floor, not the image, is what decides who can run the build. Pinning the real floor keeps the value honest
       # and leaves something correct to widen if an Intel job is ever added.
       - name: Set macOS deployment target
         if: matrix.os == 'macos'
