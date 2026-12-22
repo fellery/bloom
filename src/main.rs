@@ -16,12 +16,16 @@ mod components;
 mod config;
 mod easing;
 mod export;
+mod formats;
 mod gallery;
 mod keybinds;
 mod modifiers;
+#[allow(dead_code)]
+mod setup;
 mod styles;
 mod tasks;
 mod ui;
+mod updater;
 mod wgpu;
 mod widgets;
 
@@ -61,6 +65,7 @@ fn main() -> iced::Result {
         .build_global();
 
     let media = cli::parse().media;
+    updater::cleanup();
     let config = config::Config::load();
     let level = if config.always_on_top {
         window::Level::AlwaysOnTop

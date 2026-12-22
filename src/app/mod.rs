@@ -49,7 +49,7 @@ use crate::{
     config::{Config, UI_SCALE_DEFAULT, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP},
     gallery::Gallery,
     keybinds::Action,
-    styles, tasks,
+    styles, tasks, updater,
     wgpu::{
         media::image_data::{ImageId, MediaData},
         passes::checkerboard::CheckerboardUniforms,
@@ -198,7 +198,17 @@ pub enum Message {
     UiScaleReset,
     Notify(Notification),
     DismissNotification(u64),
+    NotificationAction(u64),
     NotificationTick(Instant),
+    CheckForUpdates {
+        manual: bool,
+    },
+    UpdateChecked {
+        manual: bool,
+        result: Result<Option<crate::setup::release::Release>, String>,
+    },
+    InstallUpdate(crate::setup::release::Release),
+    UpdateDownloaded(Result<PathBuf, String>),
     Edit(EditMsg),
     ExportImage,
     ExportFrame,
@@ -231,18 +241,27 @@ impl App {
                 None
             }
         });
+        let check_updates = updater::supported()
+            && !cfg!(debug_assertions)
+            && config.check_updates
+            && updater::due(config.last_update_check, updater::now_secs())
+            && updater::installed_here();
         let mut app = Self::from_config(config);
         if let Some(warning) = warning {
             app.notifications
                 .push(NotificationEntry::new(Notification::warning(warning)));
         }
+        let mut tasks = vec![os_scale()];
+        if check_updates {
+            tasks.push(Task::done(Message::CheckForUpdates { manual: false }));
+        }
         if let Some(p) = effective_path {
             app.gallery = Gallery::new(&p);
             app.loading = Some(Gallery::filename(&p));
             app.load_generation = 1;
-            return (app, Task::batch([os_scale(), tasks::load_media(p, 1)]));
+            tasks.push(tasks::load_media(p, 1));
         }
-        (app, os_scale())
+        (app, Task::batch(tasks))
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -666,6 +685,73 @@ impl App {
                     entry.dismissing_at.get_or_insert_with(Instant::now);
                 }
             }
+            Message::NotificationAction(id) => {
+                if let Some(entry) = self.notifications.iter_mut().find(|e| e.id == id) {
+                    entry.dismissing_at.get_or_insert_with(Instant::now);
+                    if let Some((_, msg)) = &entry.notification.action {
+                        return Task::done((**msg).clone());
+                    }
+                }
+            }
+            Message::CheckForUpdates { manual } => {
+                self.config.last_update_check = updater::now_secs();
+                self.config_dirty = true;
+                return Task::future(async move {
+                    let result = tokio::task::spawn_blocking(updater::check)
+                        .await
+                        .unwrap_or_else(|_| Err("the update check stopped unexpectedly".into()));
+                    Message::UpdateChecked { manual, result }
+                });
+            }
+            Message::UpdateChecked { manual, result } => match result {
+                Ok(Some(release)) => {
+                    let in_place = updater::installed_here() && release.setup_url.is_some();
+                    let (text, label) = if in_place {
+                        ("is available. Updating restarts Bloom.", "Update")
+                    } else {
+                        ("is available.", "Download")
+                    };
+                    let notice = Notification::info(format!("Bloom {} {text}", release.version))
+                        .with_action(label, Message::InstallUpdate(release));
+                    return Task::done(Message::Notify(notice));
+                }
+                Ok(None) if manual => {
+                    return Task::done(Message::Notify(Notification::info(format!(
+                        "Bloom {} is the latest version.",
+                        env!("CARGO_PKG_VERSION")
+                    ))));
+                }
+                Err(e) if manual => {
+                    return Task::done(Message::Notify(Notification::error(format!(
+                        "Could not check for updates: {e}"
+                    ))));
+                }
+                _ => {}
+            },
+            Message::InstallUpdate(release) => {
+                if !updater::installed_here() || release.setup_url.is_none() {
+                    return tasks::open_link(release.page);
+                }
+                let notice = Notification::info(format!("Downloading Bloom {}", release.version));
+                let download = Task::future(async move {
+                    let result = tokio::task::spawn_blocking(move || updater::download(&release))
+                        .await
+                        .unwrap_or_else(|_| Err("the download stopped unexpectedly".into()));
+                    Message::UpdateDownloaded(result)
+                });
+                return Task::batch([Task::done(Message::Notify(notice)), download]);
+            }
+            Message::UpdateDownloaded(result) => {
+                let started = result.and_then(|setup| {
+                    updater::start(&setup, self.gallery.current().map(PathBuf::as_path))
+                });
+                return match started {
+                    Ok(()) => Task::done(Message::Exit),
+                    Err(e) => Task::done(Message::Notify(Notification::error(format!(
+                        "Update failed: {e}"
+                    )))),
+                };
+            }
             Message::NotificationTick(now) => {
                 for entry in &mut self.notifications {
                     entry.expire_if_due(now);
@@ -1052,7 +1138,20 @@ impl App {
 
     pub fn view(&self) -> Element<'_, Message> {
         if let Some(pending) = &self.editing_config {
-            return preferences::view(pending, &self.preference_state);
+            // Toasts stay visible here too, since Check now on the About page
+            // answers with one, but above the bar holding Save and Cancel.
+            let toasts = iced::widget::container(crate::components::notifications::view(
+                &self.notifications,
+            ))
+            .padding(iced::Padding {
+                bottom: crate::styles::BAR_HEIGHT,
+                ..iced::Padding::ZERO
+            });
+            return iced::widget::stack![
+                preferences::view(pending, &self.preference_state),
+                toasts
+            ]
+            .into();
         }
         #[cfg(feature = "av")]
         let video_panel = self.transport.video_panel();

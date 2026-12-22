@@ -91,7 +91,10 @@
       <div class="install">
         <div class="os">
           <h3>Windows</h3>
-          <p>Run the <code>.msi</code> installer. The <code>.zip</code> holds the same build if you would rather keep a portable copy than install one.</p>
+          <p>Run <code>bloom-windows-x86_64-setup.exe</code>. It installs bloom for your account only, so it never asks for administrator rights, and offers a Start menu shortcut, a desktop shortcut and adding bloom to your PATH. Afterward bloom appears in "Open with" for images and videos; to open them with bloom on a double-click, pick it in Windows' default apps.</p>
+          <p>An installed bloom checks for a new release once a day and offers to update itself, keeping the file you have open. Turn this off, or check right away, under Preferences, About. Uninstall it from Settings, Apps, like any other program.</p>
+          <p>The <code>.zip</code> holds the same build if you would rather keep a portable copy. A portable copy does not check by itself, but Check now under Preferences, About tells it about new releases; updating it is up to you.</p>
+          <p class="buildnote">If you installed an earlier bloom from an <code>.msi</code>, the setup program removes it first. That one was installed for all users, so Windows asks for permission once.</p>
         </div>
         <div class="os">
           <h3>macOS</h3>

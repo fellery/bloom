@@ -188,6 +188,11 @@ pub fn open_url(url: &'static str) -> iced::Task<Message> {
     iced::Task::none()
 }
 
+pub fn open_link(url: String) -> iced::Task<Message> {
+    let _ = open::that_detached(url);
+    iced::Task::none()
+}
+
 pub fn open_file_location(path: PathBuf) -> iced::Task<Message> {
     use std::process::Command;
 

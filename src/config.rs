@@ -96,6 +96,8 @@ pub struct Config {
     pub pixel_preview_size: u32,
     pub volume: f32,
     pub muted: bool,
+    pub check_updates: bool,
+    pub last_update_check: u64,
     pub load_warning: Option<String>,
 }
 
@@ -125,6 +127,8 @@ impl Default for Config {
             pixel_preview_size: PIXEL_PREVIEW_SIZE_DEFAULT,
             volume: VOLUME_DEFAULT,
             muted: false,
+            check_updates: true,
+            last_update_check: 0,
             load_warning: None,
         }
     }
@@ -178,6 +182,10 @@ struct ConfigFile {
     volume: f32,
     #[serde(default)]
     muted: bool,
+    #[serde(default = "default_true")]
+    check_updates: bool,
+    #[serde(default)]
+    last_update_check: u64,
 }
 
 fn default_theme() -> String {
@@ -228,6 +236,8 @@ impl From<&Config> for ConfigFile {
             pixel_preview_size: c.pixel_preview_size,
             volume: c.volume,
             muted: c.muted,
+            check_updates: c.check_updates,
+            last_update_check: c.last_update_check,
         }
     }
 }
@@ -264,6 +274,8 @@ impl From<ConfigFile> for Config {
             pixel_preview_size,
             volume: f.volume.clamp(0.0, VOLUME_MAX),
             muted: f.muted,
+            check_updates: f.check_updates,
+            last_update_check: f.last_update_check,
             load_warning: None,
         }
     }
@@ -321,6 +333,7 @@ impl Config {
         self.show_pixel_grid = from.show_pixel_grid;
         self.pixel_preview_size = from.pixel_preview_size;
         self.keymap = from.keymap.clone();
+        self.check_updates = from.check_updates;
     }
 
     pub fn load() -> Self {

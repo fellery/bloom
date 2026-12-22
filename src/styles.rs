@@ -567,3 +567,16 @@ pub fn toast_dismiss_style(theme: &Theme, status: button::Status, alpha: f32) ->
         ..Default::default()
     }
 }
+
+pub fn toast_action_style(theme: &Theme, status: button::Status, alpha: f32) -> button::Style {
+    let style = modifier_add_button_style(theme, status);
+    button::Style {
+        background: style.background.map(|b| b.scale_alpha(alpha)),
+        text_color: style.text_color.scale_alpha(alpha),
+        border: Border {
+            color: style.border.color.scale_alpha(alpha),
+            ..style.border
+        },
+        ..style
+    }
+}

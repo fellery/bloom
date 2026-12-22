@@ -10,6 +10,10 @@
 //! before it finished arriving fades from wherever it had got to instead of
 //! snapping to full opacity first.
 //!
+//! A toast can carry one action, a button that sends its message and dismisses
+//! the toast. One that does never times out: it is asking the user something,
+//! like whether to update, and should wait for an answer or a dismissal.
+//!
 //! The dismiss button names its toast by id, not by position: a tick can drop
 //! an earlier toast between drawing the button and the click arriving, and an
 //! index would then point at a neighbor.
@@ -22,7 +26,9 @@ use iced::{Alignment, Color, Element, Length, Padding};
 
 use crate::app::Message;
 use crate::easing::{ease_in_cubic, ease_out_cubic};
-use crate::styles::{BUTTON_SIZE, PAD, TOAST_WIDTH, toast_container_style, toast_dismiss_style};
+use crate::styles::{
+    BUTTON_SIZE, PAD, TOAST_WIDTH, toast_action_style, toast_container_style, toast_dismiss_style,
+};
 use crate::widgets::slide_in::SlideIn;
 
 const ANIM_SECS: f32 = 0.25;
@@ -38,6 +44,7 @@ pub enum NotificationKind {
 pub struct Notification {
     pub kind: NotificationKind,
     pub message: String,
+    pub action: Option<(String, Box<Message>)>,
 }
 
 impl Notification {
@@ -45,6 +52,7 @@ impl Notification {
         Self {
             kind: NotificationKind::Info,
             message: message.into(),
+            action: None,
         }
     }
 
@@ -52,6 +60,7 @@ impl Notification {
         Self {
             kind: NotificationKind::Warning,
             message: message.into(),
+            action: None,
         }
     }
 
@@ -59,10 +68,19 @@ impl Notification {
         Self {
             kind: NotificationKind::Error,
             message: message.into(),
+            action: None,
         }
     }
 
+    pub fn with_action(mut self, label: impl Into<String>, message: Message) -> Self {
+        self.action = Some((label.into(), Box::new(message)));
+        self
+    }
+
     fn timeout(&self) -> Option<Duration> {
+        if self.action.is_some() {
+            return None;
+        }
         match self.kind {
             NotificationKind::Info => Some(Duration::from_secs(4)),
             NotificationKind::Warning | NotificationKind::Error => Some(Duration::from_secs(8)),
@@ -192,18 +210,25 @@ fn toast_view(id: u64, n: &Notification, alpha: f32) -> Element<'_, Message> {
     .style(move |theme, status| toast_dismiss_style(theme, status, alpha))
     .padding(PAD);
 
-    container(
-        row![
-            icon,
-            text(n.message.as_str()).size(13.0).width(Length::Fill),
-            dismiss,
-        ]
-        .spacing(PAD)
-        .width(Length::Fill)
-        .align_y(Alignment::Center),
-    )
-    .padding([PAD, PAD * 1.5])
-    .style(move |theme| toast_container_style(theme, accent_fn(theme), alpha))
-    .width(Length::Fixed(TOAST_WIDTH))
-    .into()
+    let mut body = row![
+        icon,
+        text(n.message.as_str()).size(13.0).width(Length::Fill)
+    ]
+    .spacing(PAD)
+    .width(Length::Fill)
+    .align_y(Alignment::Center);
+    if let Some((label, _)) = &n.action {
+        body = body.push(
+            button(text(label.as_str()).size(12.0))
+                .on_press(Message::NotificationAction(id))
+                .style(move |theme, status| toast_action_style(theme, status, alpha))
+                .padding([PAD * 0.8, PAD * 2.0]),
+        );
+    }
+
+    container(body.push(dismiss))
+        .padding([PAD, PAD * 1.5])
+        .style(move |theme| toast_container_style(theme, accent_fn(theme), alpha))
+        .width(Length::Fixed(TOAST_WIDTH))
+        .into()
 }

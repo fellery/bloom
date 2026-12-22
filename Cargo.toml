@@ -14,12 +14,9 @@ categories = ["multimedia::images", "multimedia::video", "gui"]
 exclude = [
     "assets/demo/**",
     "assets/logo/banner.png",
-    "assets/logo/installer_banner.bmp",
-    "assets/logo/installer_dialog.bmp",
     "assets/logo/gen_images.py",
     "assets/logo/bloom.af",
     "assets/logo/bloom.svg",
-    "wix/**",
     "scripts/**",
     ".github/**",
 ]
@@ -28,8 +25,9 @@ exclude = [
 name = "bloom"
 path = "src/main.rs"
 
-[package.metadata.wix]
-eula = false
+[[bin]]
+name = "bloom-setup"
+path = "src/setup_main.rs"
 
 [dependencies]
 # UI
@@ -99,6 +97,9 @@ fdsm-ttf-parser = "0.2.0"
 ttf-parser = "0.25"
 nalgebra = "0.34"
 trash = "5"
+semver = "1"
+serde_json = "1"
+sha2 = "0.11.3"
 
 [features]
 heif = ["dep:libheif-rs"]
@@ -109,7 +110,18 @@ iced_tiny_skia = "0.14.1"
 iced_runtime = "0.14.0"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+mslnk = "0.1.8"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_System_ApplicationInstallationAndServicing",
+    "Win32_System_Console",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [target.'cfg(windows)'.build-dependencies]
 winres = "0.1"

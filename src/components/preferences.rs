@@ -38,8 +38,9 @@ use crate::config::{Config, PIXEL_PREVIEW_SIZE_OPTIONS, UI_SCALE_MAX, UI_SCALE_M
 use crate::keybinds::{Action, KeyBinding, KeyCategory, Keymap};
 use crate::styles::{
     BAR_HEIGHT, BUTTON_SIZE, PAD, PREF_CONTENT_MAX_WIDTH, PREF_SIDEBAR_WIDTH, RULE_HEIGHT,
-    bar_style, capturing_chip_style, key_chip_style, muted_text, panel_divider_style,
-    plain_icon_button_style, pref_nav_button_style, pref_section_rule_style, set_radius,
+    bar_style, capturing_chip_style, key_chip_style, modifier_add_button_style, muted_text,
+    panel_divider_style, plain_icon_button_style, pref_nav_button_style, pref_section_rule_style,
+    set_radius,
 };
 use crate::ui::{svg_button_plain, with_tooltip};
 use crate::widgets::hover_row::HoverRow;
@@ -84,6 +85,7 @@ pub enum PreferenceMessage {
     SetAlwaysOnTop(bool),
     SetUiScale(f32),
     SetAutoplay(bool),
+    SetCheckUpdates(bool),
     SetLoopAnimations(bool),
     SetLoopVideo(bool),
     SetRememberLast(bool),
@@ -186,6 +188,10 @@ pub fn update(
         }
         PreferenceMessage::SetAutoplay(v) => {
             pending.autoplay = v;
+            PreferenceOutcome::Open
+        }
+        PreferenceMessage::SetCheckUpdates(v) => {
+            pending.check_updates = v;
             PreferenceOutcome::Open
         }
         PreferenceMessage::SetLoopAnimations(v) => {
@@ -709,7 +715,7 @@ fn logo_handle() -> image::Handle {
     .clone()
 }
 
-fn about_pane<'a>(theme: &Theme) -> Element<'a, Message> {
+fn about_pane<'a>(pending: &'a Config, theme: &Theme) -> Element<'a, Message> {
     let muted = muted_text(theme);
 
     let link = |label: &'a str, url: &'static str| {
@@ -750,6 +756,7 @@ fn about_pane<'a>(theme: &Theme) -> Element<'a, Message> {
             ),
         ]
         .spacing(PAD),
+        updates_section(pending, theme),
         Space::new().height(PAD * 2.0),
         text(concat!("Licensed under ", env!("CARGO_PKG_LICENSE")))
             .size(11)
@@ -758,6 +765,33 @@ fn about_pane<'a>(theme: &Theme) -> Element<'a, Message> {
     .spacing(PAD)
     .align_x(Horizontal::Center)
     .width(Length::Fill)
+    .into()
+}
+
+fn updates_section<'a>(pending: &'a Config, theme: &Theme) -> Element<'a, Message> {
+    if !crate::updater::supported() {
+        return Space::new().into();
+    }
+    container(
+        column![
+            Space::new().height(PAD * 2.0),
+            setting(
+                "Check for updates",
+                "Look for a new release once a day",
+                toggler(pending.check_updates)
+                    .on_toggle(|v| Message::Preference(PreferenceMessage::SetCheckUpdates(v)))
+                    .into(),
+                theme,
+            ),
+            button(text("Check now").size(12))
+                .style(modifier_add_button_style)
+                .on_press(Message::CheckForUpdates { manual: true })
+                .padding([6.0, 14.0]),
+        ]
+        .spacing(PAD * 2.0)
+        .align_x(Horizontal::Center),
+    )
+    .max_width(420.0)
     .into()
 }
 
@@ -801,7 +835,7 @@ pub fn view<'a>(
         PrefSection::Appearance => appearance_pane(pending, theme),
         PrefSection::Rendering => rendering_pane(pending, theme),
         PrefSection::Keybindings => keybindings_pane(pending, preference_state, theme),
-        PrefSection::About => about_pane(theme),
+        PrefSection::About => about_pane(pending, theme),
     };
 
     let content: Element<'a, Message> = if active == PrefSection::About {

@@ -17,10 +17,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # cargo-wix stamps the MSI ProductVersion from Cargo.toml while the macOS
-      # bundle takes CFBundleShortVersionString from the tag. Nothing kept the
-      # two in step, so a forgotten bump ships an installer that Windows will
-      # not treat as an upgrade over the previous one.
+      # bloom.exe compares its Cargo.toml version against release tags to
+      # decide whether an update exists, while the macOS bundle takes
+      # CFBundleShortVersionString from the tag. A forgotten bump would ship a
+      # build that offers itself as an update forever.
       - name: Cargo.toml version matches the tag
         run: |
           if [ "$GITHUB_REF_TYPE" != "tag" ]; then
@@ -45,7 +45,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       ARTIFACT: bloom-${{ matrix.platform }}${{ matrix.suffix }}.${{ matrix.ext }}
-      MSI: bloom-${{ matrix.platform }}${{ matrix.suffix }}.msi
+      SETUP: bloom-${{ matrix.platform }}-setup.exe
     strategy:
       fail-fast: false
       matrix:
@@ -298,31 +298,28 @@ jobs:
 
           hdiutil create -volname "Bloom" -srcfolder "$APP" -ov -format UDZO "$ARTIFACT"
 
-      - uses: taiki-e/install-action@v2
-        if: matrix.os == 'windows'
-        with:
-          tool: cargo-wix
-
+      # The zip is the portable copy. The full build also becomes the setup
+      # program: bloom-setup.exe with bloom.exe and the FFmpeg DLLs appended
+      # as its payload. cargo run waits for the windowless setup program to
+      # exit and passes its exit code on, which a bare call from PowerShell
+      # would not.
       - name: Package (Windows)
         if: matrix.os == 'windows'
         shell: pwsh
         env:
           FEATURES: ${{ matrix.features }}
         run: |
-          $heif  = if ($env:FEATURES -like "*heif*")  { "true" } else { "false" }
-          $video = if ($env:FEATURES -like "*av*") { "true" } else { "false" }
-          $zipItems = @("target\release\bloom.exe")
-          $wixArgs = @("--no-build", "--nocapture", "-C", "-dHeif=$heif", "-C", "-dVideo=$video")
-          if ($video -eq "true") {
-            $dllDir = "$env:RUNNER_TEMP\ffmpeg_dlls"
-            New-Item -ItemType Directory -Force -Path $dllDir | Out-Null
-            Copy-Item "$env:FFMPEG_DIR\bin\*.dll" -Destination $dllDir
-            & "$env:WIX\bin\heat.exe" dir "$dllDir" -nologo -cg FfmpegDlls -dr Bin -var var.FfmpegDllDir -ag -srd -sreg -scom -out wix\ffmpeg.wxs
-            $wixArgs += @("-C", "-dFfmpegDllDir=$dllDir")
-            $zipItems += (Get-ChildItem "$dllDir\*.dll").FullName
+          $dist = "$env:RUNNER_TEMP\dist"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item target\release\bloom.exe -Destination $dist
+          if ($env:FEATURES -like "*av*") {
+            Copy-Item "$env:FFMPEG_DIR\bin\*.dll" -Destination $dist
           }
-          cargo wix @wixArgs --output $env:MSI
-          Compress-Archive -Path $zipItems -DestinationPath $env:ARTIFACT
+          Compress-Archive -Path "$dist\*" -DestinationPath $env:ARTIFACT
+          if ("${{ matrix.variant }}" -eq "full") {
+            cargo run --release --features "$env:FEATURES" --bin bloom-setup -- --pack $dist $env:SETUP
+            if ($LASTEXITCODE -ne 0) { throw "packing the setup program failed" }
+          }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -330,10 +327,10 @@ jobs:
           path: ${{ env.ARTIFACT }}
 
       - uses: actions/upload-artifact@v4
-        if: matrix.os == 'windows'
+        if: matrix.os == 'windows' && matrix.variant == 'full'
         with:
-          name: ${{ env.MSI }}
-          path: ${{ env.MSI }}
+          name: ${{ env.SETUP }}
+          path: ${{ env.SETUP }}
 
   publish:
     name: Publish
@@ -355,4 +352,4 @@ jobs:
             bloom-*.tar.gz
             bloom-*.dmg
             bloom-*.zip
-            bloom-*.msi
+            bloom-*-setup.exe
