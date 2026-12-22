@@ -130,6 +130,8 @@ pub enum Message {
     Event(Event),
     Next,
     Previous,
+    First,
+    Last,
     SelectMedia,
     MediaSelected(PathBuf),
     MediaLoaded(u64, MediaData),
@@ -267,6 +269,16 @@ impl App {
             }
             Message::Previous => {
                 if let Some(p) = self.gallery.previous() {
+                    return Task::done(Message::MediaSelected(p.clone()));
+                }
+            }
+            Message::First => {
+                if let Some(p) = self.gallery.first() {
+                    return Task::done(Message::MediaSelected(p.clone()));
+                }
+            }
+            Message::Last => {
+                if let Some(p) = self.gallery.last() {
                     return Task::done(Message::MediaSelected(p.clone()));
                 }
             }
@@ -696,6 +708,12 @@ impl App {
                 Task::done(Message::MediaSelected(path))
             }
             Event::Window(window::Event::Rescaled(scale)) => Task::done(Message::OsScale(scale)),
+            Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Back)) => {
+                Task::done(Message::Previous)
+            }
+            Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Forward)) => {
+                Task::done(Message::Next)
+            }
             Event::Mouse(iced::mouse::Event::CursorLeft) => {
                 self.cursor_window = Vec2::splat(-1.0);
                 Task::none()
@@ -752,8 +770,10 @@ impl App {
                     Task::none()
                 }
             }
-            Some(Action::FrameFirst) => self.transport_key(TransportMsg::FrameFirst),
-            Some(Action::FrameLast) => self.transport_key(TransportMsg::FrameLast),
+            Some(Action::FrameFirst) => {
+                self.frame_or_file(TransportMsg::FrameFirst, Message::First)
+            }
+            Some(Action::FrameLast) => self.frame_or_file(TransportMsg::FrameLast, Message::Last),
             Some(Action::FrameNext) => self.transport_key(TransportMsg::FrameNext),
             Some(Action::FramePrev) => self.transport_key(TransportMsg::FramePrev),
             Some(Action::ToggleMute) => {
@@ -819,6 +839,14 @@ impl App {
                 Some(EditMsg::SelectTool(Tool::Select).into())
             }
             _ => None,
+        }
+    }
+
+    fn frame_or_file(&self, frame: TransportMsg, file: Message) -> Task<Message> {
+        if self.transport.playback_active(&self.program) {
+            Task::done(frame.into())
+        } else {
+            Task::done(file)
         }
     }
 
@@ -1107,6 +1135,34 @@ mod tests {
         );
         let _ = app.handle_event(Event::Mouse(iced::mouse::Event::CursorLeft));
         assert_eq!(app.zoom_anchor(), app.program.viewport_center());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_mouse_side_buttons_and_home_end_move_through_the_folder() {
+        use iced::mouse::{Button, Event as Mouse};
+        use keyboard::key::Code;
+        let dir = folder("sidebuttons", &["a.png", "b.png", "c.png"]);
+        let mut app = app();
+        open(&mut app, dir.join("b.png"), image(4, 4));
+        let run = |app: &mut App, task: Task<Message>| {
+            for msg in messages(task) {
+                let _ = app.update(msg);
+            }
+            app.gallery.position()
+        };
+        let press = |b| Event::Mouse(Mouse::ButtonPressed(b));
+        let key = |c| Physical::Code(c);
+        let none = keyboard::Modifiers::empty();
+
+        let t = app.handle_event(press(Button::Forward));
+        assert_eq!(run(&mut app, t), 2, "Forward did not go to the next file");
+        let t = app.handle_event(press(Button::Back));
+        assert_eq!(run(&mut app, t), 1, "Back did not go to the previous file");
+        let t = app.handle_key(key(Code::Home), none);
+        assert_eq!(run(&mut app, t), 0, "Home did not go to the first file");
+        let t = app.handle_key(key(Code::End), none);
+        assert_eq!(run(&mut app, t), 2, "End did not go to the last file");
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -263,6 +263,24 @@ impl Gallery {
         self.current()
     }
 
+    pub fn first(&mut self) -> Option<&PathBuf> {
+        self.go_to(0)
+    }
+
+    pub fn last(&mut self) -> Option<&PathBuf> {
+        self.go_to(self.paths.len().checked_sub(1)?)
+    }
+
+    fn go_to(&mut self, index: usize) -> Option<&PathBuf> {
+        if index >= self.paths.len() || (index == self.index && !self.detached) {
+            return None;
+        }
+        self.detached = false;
+        self.index = index;
+        self.refresh_file_size();
+        self.current()
+    }
+
     pub fn file_size(&self) -> Option<u64> {
         self.file_size
     }
@@ -327,6 +345,22 @@ mod tests {
                     .into_owned()
             })
             .collect()
+    }
+
+    #[test]
+    fn first_and_last_jump_to_the_ends_and_skip_a_reload_already_there() {
+        let dir = fixture("ends");
+        for f in ["a.png", "b.png", "c.png"] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        let mut gallery = Gallery::new(&dir.join("b.png"));
+        assert_eq!(gallery.last(), Some(&dir.join("c.png")));
+        assert_eq!(gallery.last(), None);
+        assert_eq!(gallery.first(), Some(&dir.join("a.png")));
+        assert_eq!(gallery.position(), 0);
+        assert_eq!(gallery.first(), None);
+        assert_eq!(Gallery::default().last(), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
