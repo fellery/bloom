@@ -57,6 +57,7 @@ pub struct ViewerCtx<'a> {
     pub drag_hover_target: Option<usize>,
     pub histogram: Option<&'a Histogram>,
     pub context_menu: Option<Point>,
+    pub on_image: bool,
     pub timing: Option<MediaTiming>,
     #[cfg(feature = "av")]
     pub video_panel: Option<info_panel::VideoPanel<'a>>,
@@ -187,7 +188,12 @@ pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
         column![
             menu_item_enabled("Open File Location", Message::OpenFileLocation, has_media),
             menu_separator(),
-            menu_item_enabled("Copy Color", Message::CopyColor, has_media),
+            menu_item_enabled("Copy Color", Message::CopyColor, ctx.on_image),
+            menu_item_enabled(
+                "Copy Pixel Position",
+                Message::CopyPixelPosition,
+                ctx.on_image
+            ),
             menu_item_enabled("Copy Image", Message::CopyImage, has_media),
             menu_item_enabled("Copy File Path", Message::CopyPath, has_media),
             menu_separator(),

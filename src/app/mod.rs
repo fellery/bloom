@@ -59,6 +59,7 @@ pub struct App {
     preference_state: preferences::PreferenceState,
     cursor_window: Vec2,
     picked_color: Option<[u8; 4]>,
+    picked_pixel: Option<(u32, u32)>,
     context_menu: Option<Vec2>,
     transport: TransportState,
     notifications: Vec<NotificationEntry>,
@@ -95,6 +96,7 @@ impl App {
             preference_state: preferences::PreferenceState::default(),
             cursor_window: Vec2::ZERO,
             picked_color: None,
+            picked_pixel: None,
             context_menu: None,
             transport,
             notifications: Vec::new(),
@@ -143,6 +145,7 @@ pub enum Message {
     PanStarted,
     PanEnded,
     CopyColor,
+    CopyPixelPosition,
     CopyImage,
     CopyImageDone(Result<(), String>),
     CopyPath,
@@ -417,6 +420,10 @@ impl App {
             Message::OpenContextMenu(pos) => {
                 self.picked_color = self.program.color_at_window(self.cursor_window);
                 self.program.set_cursor_from_window(self.cursor_window);
+                self.picked_pixel = self
+                    .picked_color
+                    .and(self.program.cursor_info())
+                    .map(|(x, y, _, _)| (x, y));
                 self.context_menu = Some(pos);
             }
             Message::CloseContextMenu => {
@@ -429,6 +436,11 @@ impl App {
             Message::CopyColor => {
                 if let Some([r, g, b, _]) = self.picked_color {
                     return tasks::copy_text(format!("#{r:02X}{g:02X}{b:02X}"));
+                }
+            }
+            Message::CopyPixelPosition => {
+                if let Some((x, y)) = self.picked_pixel {
+                    return tasks::copy_text(format!("{x}, {y}"));
                 }
             }
             Message::CopyImage => {
@@ -799,6 +811,7 @@ impl App {
             drag_hover_target: self.edit.drag_hover,
             histogram,
             context_menu: self.context_menu.map(|p| iced::Point::new(p.x, p.y)),
+            on_image: self.picked_pixel.is_some(),
             timing: self.transport.media_timing(&self.program),
             #[cfg(feature = "av")]
             video_panel,
@@ -936,6 +949,45 @@ mod tests {
     fn open(app: &mut App, path: PathBuf, media: MediaData) {
         let _ = app.update(Message::MediaSelected(path));
         let _ = app.update(Message::MediaLoaded(app.load_generation, media));
+    }
+
+    #[test]
+    fn right_click_offers_the_pixel_under_the_cursor_only_over_the_image() {
+        let dir = folder("pixel", &["a.png"]);
+        let mut app = app();
+        open(&mut app, dir.join("a.png"), image(100, 50));
+        app.program.set_bounds(iced::Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 1000.0,
+            height: 1000.0,
+        });
+        app.program.fit();
+
+        let right_click = |app: &mut App, x: f32, y: f32| {
+            let _ = app.update(Message::CursorWindow(Vec2::new(x, y)));
+            let _ = app.update(Message::OpenContextMenu(Vec2::new(x, y)));
+            let _ = app.update(Message::CloseContextMenu);
+            app.picked_pixel
+        };
+
+        assert_eq!(
+            right_click(&mut app, 155.0, 255.0),
+            Some((15, 0)),
+            "the 100x50 image fills 1000x500 centered in 1000x1000, so \
+             (155, 255) is ten screen pixels per image pixel past its corner"
+        );
+        assert_eq!(
+            right_click(&mut app, 155.0, 255.0),
+            app.program.cursor_info().map(|(x, y, _, _)| (x, y)),
+            "the copied position differs from the one the info panel shows"
+        );
+        assert_eq!(
+            right_click(&mut app, 500.0, 100.0),
+            None,
+            "above the image there is no pixel, so the menu must not offer one"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
