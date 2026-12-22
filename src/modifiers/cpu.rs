@@ -1929,6 +1929,7 @@ mod resize_apron_tests {
         let drawing = || {
             Modifier::new(ModifierKind::Drawing(Drawing {
                 strokes: vec![Stroke {
+                    erase: false,
                     points: (0..=20).map(|i| [i as f32 / 20.0, 0.5]).collect(),
                     size: 40.0,
                     hardness: 1.0,
@@ -2012,6 +2013,7 @@ mod resize_apron_tests {
             narrowing_crop(),
             Modifier::new(ModifierKind::Drawing(Drawing {
                 strokes: vec![Stroke {
+                    erase: false,
                     points: vec![[0.5, 0.5]],
                     size: 40.0,
                     hardness: 1.0,
@@ -2077,6 +2079,7 @@ mod resize_apron_tests {
             resize(50.0, ResizeFilter::Bilinear),
             Modifier::new(ModifierKind::Drawing(Drawing {
                 strokes: vec![Stroke {
+                    erase: false,
                     points: (0..=20).map(|i| [i as f32 / 20.0, 0.5]).collect(),
                     size: 40.0,
                     hardness: 1.0,

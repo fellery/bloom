@@ -4,6 +4,11 @@
 //! to fit, so a drawing on a very large image costs a bounded amount of memory
 //! rather than one byte per source pixel.
 //!
+//! An eraser stroke is stamped like any other, but where it covers the layer
+//! it scales the alpha already there down instead of painting over it, so it
+//! removes earlier strokes and never the picture underneath. Its coverage still
+//! goes through the stroke mask, so overlapping dabs erase no harder than one.
+//!
 //! Completed strokes are baked into a base buffer and never re-rasterized. Only
 //! the stroke currently being drawn is redrawn each frame, and only within its
 //! own dirty rect, so cost tracks what the user is doing rather than the
@@ -87,6 +92,7 @@ struct ActiveStroke {
     id: StrokeId,
     color: [f32; 3],
     opacity: f32,
+    erase: bool,
     walk: Walk,
     bbox: Option<Rect>,
 }
@@ -228,6 +234,7 @@ impl DrawingLayerCache {
             id: StrokeId::of(s),
             color: s.color,
             opacity: s.opacity,
+            erase: s.erase,
             walk: Walk {
                 last: None,
                 since: 0.0,
@@ -328,6 +335,10 @@ impl DrawingLayerCache {
                 let a = self.mask[i] as f32 / 255.0 * act.opacity;
                 if a <= 0.0 {
                     self.layer[o..o + 4].copy_from_slice(&self.base[o..o + 4]);
+                } else if act.erase {
+                    let mut px = pixel_to_f32(&self.base[o..o + 4]);
+                    px[3] *= 1.0 - a;
+                    self.layer[o..o + 4].copy_from_slice(&f32_to_pixel(px));
                 } else {
                     let dst = pixel_to_f32(&self.base[o..o + 4]);
                     let src = [act.color[0], act.color[1], act.color[2], a];
@@ -454,6 +465,7 @@ mod tests {
 
     fn stroke(points: Vec<[f32; 2]>, size: f32, opacity: f32, color: [f32; 3]) -> Stroke {
         Stroke {
+            erase: false,
             points,
             size,
             hardness: 0.7,
@@ -562,6 +574,7 @@ mod tests {
 
         let mut cache = DrawingLayerCache::new(300, 200);
         let mut d = Drawing {
+            erasing: false,
             opacity: 0.6,
             size: 14.0,
             hardness: 0.5,
@@ -569,8 +582,13 @@ mod tests {
             strokes: Vec::new(),
         };
 
-        for (pts, color) in [(&pts_a, [0.2, 0.9, 0.4]), (&pts_b, [0.9, 0.3, 0.1])] {
+        for (pts, color, erase) in [
+            (&pts_a, [0.2, 0.9, 0.4], false),
+            (&pts_b, [0.9, 0.3, 0.1], true),
+            (&pts_a, [0.1, 0.1, 0.8], false),
+        ] {
             d.strokes.push(Stroke {
+                erase,
                 points: vec![pts[0]],
                 size: d.size,
                 hardness: d.hardness,
@@ -585,6 +603,50 @@ mod tests {
         }
 
         let fresh = DrawingRaster::build(&d, 300, 200).expect("raster");
+        assert_eq!(cache.layer_data(), &fresh.data[..]);
+    }
+
+    #[test]
+    fn an_eraser_stroke_removes_paint_by_its_opacity() {
+        let paint = stroke(vec![[0.1, 0.5], [0.9, 0.5]], 20.0, 1.0, [1.0, 0.0, 0.0]);
+        let eraser = |opacity: f32| Stroke {
+            erase: true,
+            ..stroke(vec![[0.5, 0.2], [0.5, 0.8]], 20.0, opacity, [0.0, 1.0, 0.0])
+        };
+        let alpha = |strokes: Vec<Stroke>, x: f32| {
+            let d = Drawing {
+                strokes,
+                ..Drawing::default()
+            };
+            let r = DrawingRaster::build(&d, 100, 100).unwrap();
+            r.view().sample(x, 50.0).map_or(0.0, |c| c[3])
+        };
+        assert_eq!(alpha(vec![paint.clone(), eraser(1.0)], 50.0), 0.0);
+        assert!(alpha(vec![paint.clone(), eraser(1.0)], 20.0) > 0.9);
+        let half = alpha(vec![paint.clone(), eraser(0.5)], 50.0);
+        assert!((half - 0.5).abs() < 0.02, "half an eraser left {half}");
+        assert!(
+            alpha(vec![eraser(1.0), paint], 50.0) > 0.9,
+            "an eraser only removes what was painted before it"
+        );
+    }
+
+    #[test]
+    fn a_stroke_that_turns_into_an_eraser_is_redrawn() {
+        let paint = stroke(vec![[0.1, 0.5], [0.9, 0.5]], 20.0, 1.0, [1.0, 0.0, 0.0]);
+        let across = stroke(vec![[0.5, 0.2], [0.5, 0.8]], 20.0, 1.0, [1.0, 0.0, 0.0]);
+        let mut d = Drawing {
+            strokes: vec![paint, across.clone()],
+            ..Drawing::default()
+        };
+        let mut cache = DrawingLayerCache::new(100, 100);
+        cache.sync(&d);
+        d.strokes[1] = Stroke {
+            erase: true,
+            ..across
+        };
+        cache.sync(&d);
+        let fresh = DrawingRaster::build(&d, 100, 100).unwrap();
         assert_eq!(cache.layer_data(), &fresh.data[..]);
     }
 

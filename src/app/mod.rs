@@ -862,6 +862,7 @@ impl App {
             Some(Action::ToolText) => Task::done(EditMsg::SelectTool(Tool::Text).into()),
             Some(Action::BrushSizeUp) => self.adjust_brush_size(1.0),
             Some(Action::BrushSizeDown) => self.adjust_brush_size(-1.0),
+            Some(Action::ToggleEraser) => self.toggle_eraser(),
             Some(Action::TogglePlayback) => {
                 if self.transport.playback_active(&self.program) {
                     Task::done(TransportMsg::TogglePlayback.into())
@@ -985,10 +986,10 @@ impl App {
         }
     }
 
-    fn adjust_brush_size(&mut self, dir: f32) -> Task<Message> {
-        use crate::modifiers::{ModifierKind, ModifierParam};
+    fn draw_target(&self) -> Option<(usize, &crate::modifiers::kinds::Drawing)> {
+        use crate::modifiers::ModifierKind;
         if self.edit.selected_tool != Tool::Draw {
-            return Task::none();
+            return None;
         }
         let is_drawing = |i: usize| {
             self.program
@@ -1001,11 +1002,26 @@ impl App {
                 .modifiers
                 .iter()
                 .rposition(|m| m.enabled && matches!(m.kind, ModifierKind::Drawing(_)))
-        });
-        let Some(idx) = idx else {
-            return Task::none();
-        };
-        let ModifierKind::Drawing(d) = &self.program.modifiers[idx].kind else {
+        })?;
+        match &self.program.modifiers[idx].kind {
+            ModifierKind::Drawing(d) => Some((idx, d)),
+            _ => None,
+        }
+    }
+
+    fn toggle_eraser(&self) -> Task<Message> {
+        use crate::modifiers::ModifierParam;
+        match self.draw_target() {
+            Some((idx, d)) => {
+                Task::done(EditMsg::Update(idx, ModifierParam::DrawingErasing(!d.erasing)).into())
+            }
+            None => Task::none(),
+        }
+    }
+
+    fn adjust_brush_size(&mut self, dir: f32) -> Task<Message> {
+        use crate::modifiers::ModifierParam;
+        let Some((idx, d)) = self.draw_target() else {
             return Task::none();
         };
         let step = (d.size * 0.1).max(1.0);
@@ -1323,6 +1339,44 @@ mod tests {
         );
         assert!(down(Code::Minus, ctrl));
         assert!(!up(Code::Equal, keyboard::Modifiers::ALT));
+    }
+
+    #[test]
+    fn x_switches_the_draw_tool_to_erasing_and_back() {
+        use crate::modifiers::{ModifierKind, ModifierParam};
+        let dir = folder("eraser", &["a.png"]);
+        let mut app = app();
+        open(&mut app, dir.join("a.png"), image(40, 40));
+        let press_x = |app: &mut App| {
+            for msg in messages(app.handle_key(
+                Physical::Code(keyboard::key::Code::KeyX),
+                keyboard::Modifiers::empty(),
+            )) {
+                let _ = app.update(msg);
+            }
+        };
+        press_x(&mut app);
+        assert!(
+            app.program.modifiers.is_empty(),
+            "X outside the draw tool did something"
+        );
+
+        let _ = app.update(EditMsg::SelectTool(Tool::Draw).into());
+        press_x(&mut app);
+        let _ =
+            app.update(EditMsg::Update(0, ModifierParam::DrawingStrokeStart([0.5, 0.5])).into());
+        press_x(&mut app);
+        let _ =
+            app.update(EditMsg::Update(0, ModifierParam::DrawingStrokeStart([0.2, 0.2])).into());
+        let ModifierKind::Drawing(d) = &app.program.modifiers[0].kind else {
+            panic!("no drawing");
+        };
+        assert_eq!(
+            d.strokes.iter().map(|s| s.erase).collect::<Vec<_>>(),
+            [true, false],
+            "each stroke should keep the mode it was drawn in"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

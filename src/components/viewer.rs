@@ -142,7 +142,11 @@ pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
             && let ModifierKind::Drawing(d) = &ctx.modifiers[i].kind
         {
             let last = d.strokes.last().and_then(|s| s.points.last().copied());
-            layers.push(DrawOverlay::new(ctx.program.clone(), i, d.size, d.color, last).into());
+            layers.push(
+                DrawOverlay::new(ctx.program.clone(), i, d.size, d.color, last)
+                    .erasing(d.erasing)
+                    .into(),
+            );
         }
     }
 

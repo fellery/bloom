@@ -303,6 +303,7 @@ mod tests {
             "drawing",
             vec![m(ModifierKind::Drawing(Drawing {
                 strokes: vec![Stroke {
+                    erase: false,
                     points: vec![[0.15, 0.3], [0.5, 0.7], [0.85, 0.35]],
                     size: 10.0,
                     hardness: 0.7,

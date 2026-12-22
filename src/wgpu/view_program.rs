@@ -3700,6 +3700,7 @@ mod raster_cache_tests {
         p.modifiers_mut()
             .push(Modifier::new(ModifierKind::Drawing(Drawing {
                 strokes: vec![Stroke {
+                    erase: false,
                     points: vec![[0.5, 0.5]],
                     size: 40.0,
                     hardness: 1.0,

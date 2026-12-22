@@ -809,6 +809,7 @@ mod tests {
 
         let drawing = Drawing {
             strokes: vec![Stroke {
+                erase: false,
                 points: vec![[0.2, 0.5], [0.8, 0.5]],
                 size: 12.0,
                 hardness: 0.8,

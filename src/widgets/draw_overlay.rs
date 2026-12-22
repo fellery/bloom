@@ -20,7 +20,9 @@
 
 use glam::{Vec2, vec2};
 use iced::advanced::Renderer as _;
-use iced::advanced::graphics::geometry::{Frame, Path, Renderer as GeometryRenderer, Stroke};
+use iced::advanced::graphics::geometry::{
+    Frame, LineDash, Path, Renderer as GeometryRenderer, Stroke,
+};
 use iced::advanced::layout;
 use iced::advanced::renderer;
 use iced::advanced::widget::tree::{self, Tree};
@@ -57,6 +59,7 @@ pub struct DrawOverlay {
     brush_size: f32,
     color: [f32; 3],
     last_point: Option<[f32; 2]>,
+    erasing: bool,
 }
 
 impl DrawOverlay {
@@ -73,7 +76,13 @@ impl DrawOverlay {
             brush_size,
             color,
             last_point,
+            erasing: false,
         }
+    }
+
+    pub fn erasing(mut self, erasing: bool) -> Self {
+        self.erasing = erasing;
+        self
     }
 
     fn shows_brush(&self, local: Vec2) -> bool {
@@ -273,12 +282,22 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
             &circle,
             Stroke::default().with_color(OUTLINE).with_width(2.5),
         );
-        frame.stroke(
-            &circle,
-            Stroke::default()
-                .with_color(Color::from_rgb(self.color[0], self.color[1], self.color[2]))
-                .with_width(1.0),
-        );
+        let ring = if self.erasing {
+            Stroke {
+                line_dash: LineDash {
+                    segments: &[4.0, 3.0],
+                    offset: 0,
+                },
+                ..Stroke::default().with_color(Color::WHITE)
+            }
+        } else {
+            Stroke::default().with_color(Color::from_rgb(
+                self.color[0],
+                self.color[1],
+                self.color[2],
+            ))
+        };
+        frame.stroke(&circle, ring.with_width(1.0));
 
         let geometry = frame.into_geometry();
         renderer.with_translation(Vector::new(bounds.x, bounds.y), |renderer| {

@@ -919,6 +919,7 @@ fn golden_drawing_multi_tile() {
     let source = make_source(&device, &queue, &image, Some(FORCED_TILE_DIM));
     let mut d = Drawing::default();
     d.strokes.push(Stroke {
+        erase: false,
         points: vec![[0.1, 0.15], [0.5, 0.5], [0.85, 0.75]],
         size: 12.0,
         hardness: 0.6,
@@ -1928,6 +1929,7 @@ fn golden_a_drawing_after_a_crop_that_changes_the_shape() {
     use crate::modifiers::kinds::{Drawing, Stroke};
     let mut d = Drawing::default();
     d.strokes.push(Stroke {
+        erase: false,
         points: vec![[0.2, 0.3], [0.5, 0.5], [0.8, 0.6]],
         size: 12.0,
         hardness: 0.6,

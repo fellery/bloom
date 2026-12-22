@@ -267,6 +267,7 @@ mod tests {
         let drawing = crate::modifiers::kinds::Drawing {
             strokes: vec![
                 Stroke {
+                    erase: false,
                     points: vec![[0.15, 0.3], [0.85, 0.6]],
                     size: 10.0,
                     hardness: 0.6,
@@ -274,10 +275,11 @@ mod tests {
                     color: [1.0, 0.1, 0.2],
                 },
                 Stroke {
+                    erase: true,
                     points: vec![[0.5, 0.1], [0.5, 0.9]],
                     size: 6.0,
                     hardness: 1.0,
-                    opacity: 1.0,
+                    opacity: 0.6,
                     color: [0.1, 0.9, 0.3],
                 },
             ],
