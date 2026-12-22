@@ -171,7 +171,10 @@ impl ScratchTarget {
     }
 }
 
-use crate::modifiers::plan::{ImageSpec, PlanItem, chain_kept_origin, infer_specs, plan_modifiers};
+use crate::modifiers::plan::{
+    ImageSpec, PlanItem, chain_kept_origin, infer_specs, plan_modifiers, stage_inputs,
+    stage_to_source,
+};
 
 const TILE_BUDGET: usize = 2;
 
@@ -467,30 +470,35 @@ impl ModifierPipeline {
             self.drawing_sigs.clear();
             self.drawing_sigs.resize(modifiers.len(), None);
         }
+        let src_spec = ImageSpec::new(source.full_width, source.full_height);
+        let inputs = stage_inputs(src_spec, modifiers);
         let mut drawing_dirty: Option<[f32; 4]> = None;
         for (i, m) in modifiers.iter().enumerate() {
             match &m.kind {
                 ModifierKind::Drawing(d) if m.has_visible_effect() => {
                     let sig = d.strokes_sig();
+                    let stage = inputs[i];
                     let stale = self.drawing_layers[i]
                         .as_ref()
-                        .is_none_or(|l| !l.matches(source.full_width, source.full_height));
+                        .is_none_or(|l| !l.matches(stage.w, stage.h));
                     if !stale && self.drawing_sigs[i] == Some(sig) {
                         continue;
                     }
                     if stale {
-                        self.drawing_layers[i] = Some(DrawingLayer::new(
-                            device,
-                            source.full_width,
-                            source.full_height,
-                        ));
+                        self.drawing_layers[i] = Some(DrawingLayer::new(device, stage.w, stage.h));
                     }
-                    if let Some(rect) = self.drawing_layers[i].as_mut().unwrap().sync(
-                        queue,
-                        d,
-                        source.full_width,
-                        source.full_height,
-                    ) {
+                    if let Some(r) = self.drawing_layers[i]
+                        .as_mut()
+                        .unwrap()
+                        .sync(queue, d, stage.w, stage.h)
+                    {
+                        let ((sx, sy), (ox, oy)) = stage_to_source(src_spec, &modifiers[..i]);
+                        let rect = [
+                            ox + r[0] * sx,
+                            oy + r[1] * sy,
+                            ox + r[2] * sx,
+                            oy + r[3] * sy,
+                        ];
                         drawing_dirty = Some(match drawing_dirty {
                             Some(a) => [
                                 a[0].min(rect[0]),

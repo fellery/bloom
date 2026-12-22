@@ -70,11 +70,13 @@
 //! stroke_touches_tile is the partial invalidation a brush stroke gets: only
 //! the tiles the stroke lands on are dropped, so painting does not reprocess
 //! the whole image. It is the one invalidator that can under-fire, and it did.
-//! DrawingLayer::sync reports its dirty rect in source pixels while proc_px is
-//! in the document, so under a crop the two were compared directly and a
-//! stroke could miss the very tile it was drawn on -- the stroke then stayed
-//! invisible until something else invalidated that tile. Mapping the stroke
-//! through to_doc first is what makes the two comparable.
+//! The stroke's rect arrives in source pixels while proc_px is in the
+//! document, so under a crop the two were compared directly and a stroke could
+//! miss the very tile it was drawn on -- the stroke then stayed invisible until
+//! something else invalidated that tile. Mapping the stroke through to_doc
+//! first is what makes the two comparable. DrawingLayer::sync itself reports
+//! the drawing stage's pixels, since each layer is built at its stage's input;
+//! prepare maps that to source with stage_to_source before it gets here.
 
 use super::*;
 use crate::modifiers::roi::{self, RegionPx};

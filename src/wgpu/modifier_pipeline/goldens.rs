@@ -20,6 +20,12 @@
 //! An earlier test asserted that a trailing resize left the preview unchanged.
 //! That encoded the bug as the specification -- the executor dropped the resize,
 //! so of course nothing moved -- and was deleted rather than adapted.
+//!
+//! Text is compared at a tolerance of 96. The GPU filters the glyph distance
+//! field's channels before taking their median and the CPU takes the median
+//! per texel before filtering, so glyph edges differ by up to about 70 even
+//! with nothing else in the chain. A layer built in the wrong shape differs by
+//! over 200, which is what the text goldens are there to catch.
 
 use super::*;
 use crate::modifiers::kinds::{
@@ -1243,8 +1249,14 @@ fn run_resize_golden(label: &str, modifiers: &[Modifier], tile_dim: Option<u32>,
     converge(&mut mp, &device, &queue, &source, modifiers, label);
 
     let gpu_img = assemble_output(&device, &queue, &mp, &source, out.w, out.h);
+    let text = crate::modifiers::text_raster::build_layers(modifiers, GOLDEN_W, GOLDEN_H);
+    let drawing = crate::modifiers::drawing_raster::build_layers(modifiers, GOLDEN_W, GOLDEN_H);
+    let views: Vec<_> = drawing
+        .iter()
+        .map(|l| l.as_ref().map(|r| r.view()))
+        .collect();
     let cpu_img =
-        crate::modifiers::cpu::render_full(modifiers, &[], &[], &pixels, GOLDEN_W, GOLDEN_H);
+        crate::modifiers::cpu::render_full(modifiers, &text, &views, &pixels, GOLDEN_W, GOLDEN_H);
     assert_eq!(
         gpu_img.len(),
         cpu_img.len(),
@@ -1898,4 +1910,48 @@ fn rows_across_a_band_boundary_match_the_oracle() {
         out.w,
         out.h
     );
+}
+
+fn narrowing_crop() -> Modifier {
+    use crate::modifiers::kinds::Crop;
+    Modifier::new(ModifierKind::Crop(Crop {
+        x: 20.0,
+        y: 0.0,
+        width: 40.0,
+        height: 64.0,
+    }))
+}
+
+#[test]
+fn golden_a_drawing_after_a_crop_that_changes_the_shape() {
+    use crate::modifiers::kinds::{Drawing, Stroke};
+    let mut d = Drawing::default();
+    d.strokes.push(Stroke {
+        points: vec![[0.2, 0.3], [0.5, 0.5], [0.8, 0.6]],
+        size: 12.0,
+        hardness: 0.6,
+        opacity: 0.9,
+        color: [0.9, 0.2, 0.1],
+    });
+    let chain = vec![narrowing_crop(), Modifier::new(ModifierKind::Drawing(d))];
+    run_resize_golden("drawing/after-crop", &chain, None, 4);
+    run_resize_golden("drawing/after-crop-2x2", &chain, Some(FORCED_TILE_DIM), 4);
+}
+
+#[test]
+fn golden_text_after_a_crop_that_changes_the_shape() {
+    use crate::modifiers::kinds::Text;
+    let chain = vec![
+        narrowing_crop(),
+        Modifier::new(ModifierKind::Text(Text {
+            content: "HI".into(),
+            size: 20.0,
+            r: 0.1,
+            g: 0.9,
+            b: 0.2,
+            ..Default::default()
+        })),
+    ];
+    run_resize_golden("text/after-crop", &chain, None, 96);
+    run_resize_golden("text/after-crop-2x2", &chain, Some(FORCED_TILE_DIM), 96);
 }

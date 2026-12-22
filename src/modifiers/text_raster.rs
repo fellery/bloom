@@ -156,13 +156,18 @@ pub fn build_layers(
         return Vec::new();
     }
 
+    let inputs = crate::modifiers::plan::stage_inputs(
+        crate::modifiers::plan::ImageSpec::new(full_w, full_h),
+        modifiers,
+    );
     modifiers
         .iter()
-        .map(|m| {
+        .zip(inputs)
+        .map(|(m, stage)| {
             if m.has_visible_effect()
                 && let ModifierKind::Text(t) = &m.kind
             {
-                TextRaster::build(t, full_w, full_h)
+                TextRaster::build(t, stage.w, stage.h)
             } else {
                 None
             }

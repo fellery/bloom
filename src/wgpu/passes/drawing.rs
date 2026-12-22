@@ -54,8 +54,7 @@ impl DrawingLayer {
     }
 
     pub fn matches(&self, full_w: u32, full_h: u32) -> bool {
-        let (w, h) = crate::modifiers::drawing_raster::layer_dims(full_w, full_h);
-        self.cache.w == w && self.cache.h == h
+        self.cache.is_for(full_w, full_h)
     }
 
     pub fn sync(

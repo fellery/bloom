@@ -166,6 +166,17 @@ pub(super) fn chain_kept_extent(
     )
 }
 
+fn stage_tile_info(dims: ImageSpec) -> TileInfo {
+    TileInfo {
+        tile_x: 0,
+        tile_y: 0,
+        tile_w: dims.w,
+        tile_h: dims.h,
+        full_w: dims.w,
+        full_h: dims.h,
+    }
+}
+
 fn full_tile_info(source: &TiledSource) -> TileInfo {
     TileInfo {
         tile_x: 0,
@@ -699,18 +710,9 @@ impl ModifierPipeline {
                     PlanItem::Fused(seg) => {
                         let (w, h) = rect_dims(out_r, scale);
                         let stage = self.pooled_stage(device, &mut slab_slot, w, h, out_r);
-                        let dims = specs[k].output;
-                        let stage_info = TileInfo {
-                            tile_x: 0,
-                            tile_y: 0,
-                            tile_w: dims.w,
-                            tile_h: dims.h,
-                            full_w: dims.w,
-                            full_h: dims.h,
-                        };
                         let uniforms = build_segment_uniforms(
                             seg,
-                            &stage_info,
+                            &stage_tile_info(specs[k].output),
                             uv_of(out_r, full_w, full_h),
                             uv_of(prev.rect, full_w, full_h),
                         );
@@ -861,7 +863,7 @@ impl ModifierPipeline {
                                     &mut encoder,
                                     buffer,
                                     layer,
-                                    &full_tile_info(source),
+                                    &stage_tile_info(specs[k].input),
                                     uv_of(out_r, full_w, full_h),
                                     uv_of(prev.rect, full_w, full_h),
                                     &prev.view,

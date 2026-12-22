@@ -25,12 +25,11 @@
 //! the document. This mirrors the GPU's ResampleRegion, and the two must keep
 //! agreeing or preview and export diverge.
 //!
-//! Text and drawing rasters are built once, at the source's dimensions, and
-//! their sample() maps document coordinates into the raster's own grid. A stage
-//! running at a different size must therefore map its buffer coordinates back
-//! to the source before sampling, which is what raster_to_doc gives it. Passing
-//! post-resize coordinates straight through sampled only the top-left corner of
-//! the raster, so a drawing under a resize was missing from the export.
+//! Text and drawing rasters are built at the input size of the stage they sit
+//! at, so a stage samples its layer with its own buffer coordinates. They used
+//! to be built at the source's dimensions and mapped back per axis, which
+//! squashed glyphs and brush dabs whenever an earlier crop changed the shape:
+//! a 400x300 -> 200x300 crop halved them horizontally only.
 //!
 //! Resize alone happened to work under the old code, because its band origin is
 //! always aligned and its apron is its whole reach -- which is why the bug
@@ -184,7 +183,6 @@ pub(crate) fn render_band(
             spec.input.h,
             text_layers,
             drawing_layers,
-            raster_to_doc(ImageSpec::new(img_w, img_h), spec.input),
         );
         if spec.input != spec.output {
             let transform = match item {
@@ -219,16 +217,6 @@ pub(crate) fn render_band(
     out
 }
 
-fn raster_to_doc(src: ImageSpec, stage_in: ImageSpec) -> (f32, f32) {
-    if stage_in.w == src.w && stage_in.h == src.h {
-        return (1.0, 1.0);
-    }
-    (
-        src.w as f32 / stage_in.w.max(1) as f32,
-        src.h as f32 / stage_in.h.max(1) as f32,
-    )
-}
-
 pub(crate) fn render_full(
     modifiers: &[Modifier],
     text_layers: &[Option<TextRaster>],
@@ -247,7 +235,6 @@ pub(crate) fn render_full(
     let specs = infer_specs(src_spec, &plan);
 
     for (item, spec) in plan.iter().zip(&specs) {
-        let to_doc = raster_to_doc(src_spec, spec.input);
         let ImageSpec { w: img_w, h: img_h } = spec.input;
         let w = img_w as usize;
         let h = img_h as usize;
@@ -271,12 +258,12 @@ pub(crate) fn render_full(
                 }
                 ModifierKind::Text(_) => {
                     if let Some(Some(raster)) = text_layers.get(*i) {
-                        text_full(&mut cur, img_w, img_h, raster, to_doc);
+                        text_full(&mut cur, img_w, img_h, raster);
                     }
                 }
                 ModifierKind::Drawing(_) => {
                     if let Some(Some(raster)) = drawing_layers.get(*i) {
-                        drawing_full(&mut cur, img_w, raster, to_doc);
+                        drawing_full(&mut cur, img_w, raster);
                     }
                 }
                 ModifierKind::PixelSort(ps) => {
@@ -332,7 +319,6 @@ fn apply_stage_banded(
     full_h: u32,
     text_layers: &[Option<TextRaster>],
     drawing_layers: &[Option<LayerView<'_>>],
-    to_doc: (f32, f32),
 ) -> Vec<u8> {
     let _ = class;
     let (wu, hu) = (w as usize, h as usize);
@@ -350,12 +336,12 @@ fn apply_stage_banded(
             }
             ModifierKind::Text(_) => {
                 if let Some(Some(raster)) = text_layers.get(*i) {
-                    text_band(&mut cur, w, h, y_off, raster, to_doc);
+                    text_band(&mut cur, w, h, y_off, raster);
                 }
             }
             ModifierKind::Drawing(_) => {
                 if let Some(Some(raster)) = drawing_layers.get(*i) {
-                    drawing_band(&mut cur, w, h, y_off, raster, to_doc);
+                    drawing_band(&mut cur, w, h, y_off, raster);
                 }
             }
             ModifierKind::PixelSort(ps) => {
@@ -663,12 +649,12 @@ fn sample_bilinear(pixels: &[u8], w: u32, h: u32, fx: f32, fy: f32) -> [f32; 4] 
     o
 }
 
-fn drawing_full(buf: &mut [u8], img_w: u32, raster: &LayerView<'_>, to_doc: (f32, f32)) {
+fn drawing_full(buf: &mut [u8], img_w: u32, raster: &LayerView<'_>) {
     let w = img_w as usize;
     buf.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
-        let fy = (y as f32 + 0.5) * to_doc.1;
+        let fy = y as f32 + 0.5;
         for x in 0..w {
-            if let Some(src) = raster.sample((x as f32 + 0.5) * to_doc.0, fy) {
+            if let Some(src) = raster.sample(x as f32 + 0.5, fy) {
                 let o = x * 4;
                 let dst = pixel_to_f32(&row[o..o + 4]);
                 row[o..o + 4].copy_from_slice(&f32_to_pixel(blend_over(dst, src)));
@@ -677,19 +663,12 @@ fn drawing_full(buf: &mut [u8], img_w: u32, raster: &LayerView<'_>, to_doc: (f32
     });
 }
 
-fn drawing_band(
-    buf: &mut [u8],
-    img_w: u32,
-    _h: u32,
-    y_off: u32,
-    raster: &LayerView<'_>,
-    to_doc: (f32, f32),
-) {
+fn drawing_band(buf: &mut [u8], img_w: u32, _h: u32, y_off: u32, raster: &LayerView<'_>) {
     let w = img_w as usize;
     buf.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
-        let fy = ((y_off + y as u32) as f32 + 0.5) * to_doc.1;
+        let fy = (y_off + y as u32) as f32 + 0.5;
         for x in 0..w {
-            if let Some(src) = raster.sample((x as f32 + 0.5) * to_doc.0, fy) {
+            if let Some(src) = raster.sample(x as f32 + 0.5, fy) {
                 let o = x * 4;
                 let dst = pixel_to_f32(&row[o..o + 4]);
                 row[o..o + 4].copy_from_slice(&f32_to_pixel(blend_over(dst, src)));
@@ -698,19 +677,12 @@ fn drawing_band(
     });
 }
 
-fn text_band(
-    buf: &mut [u8],
-    img_w: u32,
-    _h: u32,
-    y_off: u32,
-    raster: &TextRaster,
-    to_doc: (f32, f32),
-) {
+fn text_band(buf: &mut [u8], img_w: u32, _h: u32, y_off: u32, raster: &TextRaster) {
     let w = img_w as usize;
     buf.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
-        let fy = ((y_off + y as u32) as f32 + 0.5) * to_doc.1;
+        let fy = (y_off + y as u32) as f32 + 0.5;
         for x in 0..w {
-            if let Some(src) = raster.sample((x as f32 + 0.5) * to_doc.0, fy) {
+            if let Some(src) = raster.sample(x as f32 + 0.5, fy) {
                 let o = x * 4;
                 let dst = pixel_to_f32(&row[o..o + 4]);
                 row[o..o + 4].copy_from_slice(&f32_to_pixel(blend_over(dst, src)));
@@ -719,13 +691,13 @@ fn text_band(
     });
 }
 
-fn text_full(buf: &mut [u8], img_w: u32, img_h: u32, raster: &TextRaster, to_doc: (f32, f32)) {
+fn text_full(buf: &mut [u8], img_w: u32, img_h: u32, raster: &TextRaster) {
     let w = img_w as usize;
     let _ = img_h;
     buf.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
-        let fy = (y as f32 + 0.5) * to_doc.1;
+        let fy = y as f32 + 0.5;
         for x in 0..w {
-            if let Some(src) = raster.sample((x as f32 + 0.5) * to_doc.0, fy) {
+            if let Some(src) = raster.sample(x as f32 + 0.5, fy) {
                 let o = x * 4;
                 let dst = pixel_to_f32(&row[o..o + 4]);
                 row[o..o + 4].copy_from_slice(&f32_to_pixel(blend_over(dst, src)));
@@ -2000,8 +1972,96 @@ mod resize_apron_tests {
         assert!(
             painted(&resized, ow, oh / 2, ow - 4),
             "the stroke stops short of the right edge after a resize. The raster \
-             is built in source space, so a stage running at a different size \
-             must map its coordinates back before sampling."
+             must be built at the size of the stage that samples it."
+        );
+    }
+
+    fn narrowing_crop() -> Modifier {
+        Modifier::new(ModifierKind::Crop(crate::modifiers::kinds::Crop {
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 300.0,
+        }))
+    }
+
+    fn painted_extent(out: &[u8], w: usize, h: usize) -> (usize, usize) {
+        let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+        for y in 0..h {
+            for x in 0..w {
+                if out[(y * w + x) * 4] > 128 {
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x + 1);
+                    y1 = y1.max(y + 1);
+                }
+            }
+        }
+        assert!(x1 > x0 && y1 > y0, "nothing was painted");
+        (x1 - x0, y1 - y0)
+    }
+
+    #[test]
+    fn a_round_dab_stays_round_after_a_crop_that_changes_the_shape() {
+        use crate::modifiers::drawing_raster;
+        use crate::modifiers::kinds::{Drawing, Stroke};
+
+        const W: u32 = 400;
+        const H: u32 = 300;
+        let chain = vec![
+            narrowing_crop(),
+            Modifier::new(ModifierKind::Drawing(Drawing {
+                strokes: vec![Stroke {
+                    points: vec![[0.5, 0.5]],
+                    size: 40.0,
+                    hardness: 1.0,
+                    opacity: 1.0,
+                    color: [1.0, 0.0, 0.0],
+                }],
+                ..Default::default()
+            })),
+        ];
+        let src = vec![0u8; (W * H * 4) as usize];
+        let rasters = drawing_raster::build_layers(&chain, W, H);
+        let views: Vec<Option<LayerView<'_>>> = rasters
+            .iter()
+            .map(|l| l.as_ref().map(|r| r.view()))
+            .collect();
+        let out = render_full(&chain, &[], &views, &src, W, H);
+        let (ew, eh) = painted_extent(&out, 200, 300);
+        assert!(
+            ew.abs_diff(eh) <= 2,
+            "a round dab after a 400x300 -> 200x300 crop is painted {ew}x{eh}. \
+             The layer must be built in the shape of the stage it is drawn on."
+        );
+    }
+
+    #[test]
+    fn text_keeps_its_width_after_a_crop_that_changes_the_shape() {
+        use crate::modifiers::kinds::Text;
+        use crate::modifiers::text_raster;
+
+        const W: u32 = 400;
+        const H: u32 = 300;
+        let text = || {
+            Modifier::new(ModifierKind::Text(Text {
+                content: "HH".into(),
+                size: 60.0,
+                ..Default::default()
+            }))
+        };
+        let render = |chain: &[Modifier], ow: usize, oh: usize| {
+            let src = vec![0u8; (W * H * 4) as usize];
+            let layers = text_raster::build_layers(chain, W, H);
+            let out = render_full(chain, &layers, &[], &src, W, H);
+            painted_extent(&out, ow, oh)
+        };
+        let plain = render(&[text()], W as usize, H as usize);
+        let cropped = render(&[narrowing_crop(), text()], 200, 300);
+        assert!(
+            plain.0.abs_diff(cropped.0) <= 2 && plain.1.abs_diff(cropped.1) <= 2,
+            "the same text is {plain:?} on the whole image but {cropped:?} after a \
+             crop to a narrower shape, so it was squashed"
         );
     }
 

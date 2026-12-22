@@ -120,6 +120,29 @@ pub fn stage_inputs(source: ImageSpec, modifiers: &[Modifier]) -> Vec<ImageSpec>
         .collect()
 }
 
+pub fn stage_to_source(source: ImageSpec, prefix: &[Modifier]) -> ((f32, f32), (f32, f32)) {
+    let mut cur = source;
+    let mut scale = (1.0f32, 1.0f32);
+    let mut origin = (0.0f32, 0.0f32);
+    for m in prefix.iter().filter(|m| m.has_visible_effect()) {
+        let out = m.kind.output_spec(cur);
+        match m.kind.stage_transform(cur) {
+            StageTransform::Translate { x, y } => {
+                origin = (origin.0 + x * scale.0, origin.1 + y * scale.1)
+            }
+            StageTransform::Scale if out.w > 0 && out.h > 0 => {
+                scale = (
+                    scale.0 * cur.w as f32 / out.w as f32,
+                    scale.1 * cur.h as f32 / out.h as f32,
+                )
+            }
+            StageTransform::Scale => {}
+        }
+        cur = out;
+    }
+    (scale, origin)
+}
+
 fn is_fusable(m: &Modifier) -> bool {
     m.kind.effect_class().is_pointwise() && !m.kind.changes_geometry()
 }
@@ -605,6 +628,39 @@ mod tests {
         assert_eq!(
             shape(&plan_modifiers(&mods)),
             ["S(0)", "S(1)", "S(2)", "S(3)", "S(4)", "S(5)"]
+        );
+    }
+}
+
+#[cfg(test)]
+mod stage_to_source_tests {
+    use super::*;
+    use crate::modifiers::ModifierKind;
+    use crate::modifiers::kinds::{Crop, Resize, ResizeFilter, ResizeMode};
+
+    #[test]
+    fn a_stage_pixel_maps_back_through_a_crop_and_a_resize() {
+        let prefix = vec![
+            Modifier::new(ModifierKind::Crop(Crop {
+                x: 100.0,
+                y: 50.0,
+                width: 400.0,
+                height: 300.0,
+            })),
+            Modifier::new(ModifierKind::Resize(Resize {
+                mode: ResizeMode::Percent,
+                width: 50.0,
+                height: 50.0,
+                filter: ResizeFilter::Bilinear,
+                lock_aspect: true,
+            })),
+        ];
+        let ((sx, sy), (ox, oy)) = stage_to_source(ImageSpec::new(800, 600), &prefix);
+        assert_eq!(
+            (ox + 10.0 * sx, oy + 20.0 * sy),
+            (120.0, 90.0),
+            "stage pixel (10,20) after a crop at (100,50) and a 50% resize is \
+             source pixel (120,90)"
         );
     }
 }

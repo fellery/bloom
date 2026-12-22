@@ -94,6 +94,7 @@ struct ActiveStroke {
 pub struct DrawingLayerCache {
     pub w: u32,
     pub h: u32,
+    full: (u32, u32),
     sx: f32,
     sy: f32,
     base: Vec<u8>,
@@ -110,6 +111,7 @@ impl DrawingLayerCache {
         Self {
             w,
             h,
+            full: (full_w, full_h),
             sx: w as f32 / full_w.max(1) as f32,
             sy: h as f32 / full_h.max(1) as f32,
             base: vec![0; n * 4],
@@ -118,6 +120,10 @@ impl DrawingLayerCache {
             completed: Vec::new(),
             active: None,
         }
+    }
+
+    pub fn is_for(&self, full_w: u32, full_h: u32) -> bool {
+        self.full == (full_w, full_h)
     }
 
     pub fn layer_data(&self) -> &[u8] {
@@ -423,13 +429,18 @@ pub fn build_layers(
         return Vec::new();
     }
 
+    let inputs = crate::modifiers::plan::stage_inputs(
+        crate::modifiers::plan::ImageSpec::new(full_w, full_h),
+        modifiers,
+    );
     modifiers
         .iter()
-        .map(|m| {
+        .zip(inputs)
+        .map(|(m, stage)| {
             if m.has_visible_effect()
                 && let ModifierKind::Drawing(d) = &m.kind
             {
-                DrawingRaster::build(d, full_w, full_h)
+                DrawingRaster::build(d, stage.w, stage.h)
             } else {
                 None
             }

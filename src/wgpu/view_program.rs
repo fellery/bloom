@@ -778,7 +778,8 @@ impl ViewProgram {
     ) -> R {
         use crate::modifiers::ModifierKind;
 
-        let text_key = hash_text_modifiers(&self.modifiers);
+        let inputs = stage_inputs(ImageSpec::new(img_w, img_h), &self.modifiers);
+        let text_key = hash_text_modifiers(&self.modifiers, &inputs);
         let mut cache = self.raster_cache.lock().unwrap_or_else(|e| e.into_inner());
         let stale = cache
             .as_ref()
@@ -806,9 +807,14 @@ impl ViewProgram {
         for (i, m) in self.modifiers.iter().enumerate() {
             match &m.kind {
                 ModifierKind::Drawing(d) if m.has_visible_effect() => {
-                    let entry =
-                        c.drawing[i].get_or_insert_with(|| DrawingLayerCache::new(img_w, img_h));
-                    let _ = entry.sync(d);
+                    let stage = inputs[i];
+                    if !c.drawing[i]
+                        .as_ref()
+                        .is_some_and(|k| k.is_for(stage.w, stage.h))
+                    {
+                        c.drawing[i] = Some(DrawingLayerCache::new(stage.w, stage.h));
+                    }
+                    let _ = c.drawing[i].as_mut().unwrap().sync(d);
                 }
                 _ => {
                     c.drawing[i] = None;
@@ -1587,7 +1593,7 @@ pub(crate) fn hash_modifiers_for_histogram(modifiers: &[Modifier], w: u32, h: u3
     hasher.finish()
 }
 
-fn hash_text_modifiers(modifiers: &[Modifier]) -> u64 {
+fn hash_text_modifiers(modifiers: &[Modifier], inputs: &[ImageSpec]) -> u64 {
     use crate::modifiers::ModifierKind;
     let mut hasher = DefaultHasher::new();
     for (i, m) in modifiers.iter().enumerate() {
@@ -1596,6 +1602,8 @@ fn hash_text_modifiers(modifiers: &[Modifier]) -> u64 {
         {
             i.hash(&mut hasher);
             t.hash_full(&mut hasher);
+            let stage = inputs[i];
+            (stage.w, stage.h).hash(&mut hasher);
         }
     }
     hasher.finish()
@@ -3137,5 +3145,80 @@ mod crop_tool_stack_tests {
             "the first crop keeps source (1000,0)-(3000,3000) but its overlay is \
              drawn over {tl:?}-{br:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod raster_cache_tests {
+    use super::*;
+    use crate::modifiers::ModifierKind;
+    use crate::modifiers::kinds::{Crop, Drawing, Stroke, Text};
+    use crate::modifiers::{drawing_raster, text_raster};
+
+    const W: u32 = 400;
+    const H: u32 = 300;
+
+    fn exported(p: &ViewProgram, src: &[u8]) -> Vec<u8> {
+        let text = text_raster::build_layers(&p.modifiers, W, H);
+        let drawing = drawing_raster::build_layers(&p.modifiers, W, H);
+        let views: Vec<_> = drawing
+            .iter()
+            .map(|l| l.as_ref().map(|r| r.view()))
+            .collect();
+        cpu::render_full(&p.modifiers, &text, &views, src, W, H)
+    }
+
+    fn viewed(p: &ViewProgram, src: &[u8]) -> Vec<u8> {
+        p.with_rasters(W, H, |text, drawing| {
+            cpu::render_full(&p.modifiers, text, drawing, src, W, H)
+        })
+    }
+
+    fn set_crop(p: &mut ViewProgram, w: f32, h: f32) {
+        if let Some(c) = p.modifiers_mut()[0].kind.as_crop_mut() {
+            *c = Crop {
+                x: 0.0,
+                y: 0.0,
+                width: w,
+                height: h,
+            };
+        }
+    }
+
+    #[test]
+    fn the_views_cached_layers_match_the_exported_ones_after_a_crop() {
+        let src = vec![0u8; (W * H * 4) as usize];
+        let mut p = ViewProgram::default();
+        p.set_image(ImageData::new(src.clone(), W, H));
+        p.modifiers_mut()
+            .push(Modifier::new(ModifierKind::Crop(Crop::default())));
+        p.modifiers_mut()
+            .push(Modifier::new(ModifierKind::Drawing(Drawing {
+                strokes: vec![Stroke {
+                    points: vec![[0.5, 0.5]],
+                    size: 40.0,
+                    hardness: 1.0,
+                    opacity: 1.0,
+                    color: [1.0, 0.0, 0.0],
+                }],
+                ..Default::default()
+            })));
+        p.modifiers_mut()
+            .push(Modifier::new(ModifierKind::Text(Text {
+                content: "HH".into(),
+                size: 40.0,
+                y: 0.25,
+                ..Default::default()
+            })));
+
+        for (w, h) in [(400.0, 300.0), (200.0, 300.0), (400.0, 100.0)] {
+            set_crop(&mut p, w, h);
+            assert!(
+                viewed(&p, &src) == exported(&p, &src),
+                "crop {w}x{h}: the eyedropper and histogram see different text or \
+                 drawing layers than export renders, so the view cache was built \
+                 for another stage size"
+            );
+        }
     }
 }
