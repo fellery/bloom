@@ -75,6 +75,7 @@ html {
 }
 
 body {
+  isolation: isolate;
   margin: 0;
   min-height: 100vh;
   display: flex;
@@ -87,11 +88,14 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* The dot texture sits behind the page, not over it: drawn above, it
+   screened every screenshot and image. isolation keeps the negative
+   z-index inside body, above the html background. */
 body::after {
   content: '';
   position: fixed;
   inset: 0;
-  z-index: 100;
+  z-index: -1;
   pointer-events: none;
   opacity: 0.035;
   background-image: radial-gradient(var(--ink-strong) 1px, transparent 1px);
