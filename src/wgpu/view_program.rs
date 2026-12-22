@@ -292,6 +292,13 @@ impl ViewProgram {
         self.clamp_offset();
     }
 
+    pub fn window_to_viewer(&self, pos: Vec2) -> Option<Vec2> {
+        let b = self.bounds;
+        let local = pos - vec2(b.x, b.y);
+        (local.x >= 0.0 && local.y >= 0.0 && local.x < b.width && local.y < b.height)
+            .then_some(local)
+    }
+
     pub fn viewport_center(&self) -> Vec2 {
         vec2(self.bounds.width * 0.5, self.bounds.height * 0.5)
     }

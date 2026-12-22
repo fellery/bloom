@@ -548,12 +548,18 @@ impl Default for Keymap {
         m.insert(Action::ToggleFullscreen, n(key::Code::KeyF));
         m.insert(Action::FocusScale, n(key::Code::KeyZ));
         m.insert(Action::PasteFromClipboard, c(key::Code::KeyV));
-        m.insert(Action::ZoomIn, c(key::Code::Equal));
-        m.insert(Action::ZoomOut, c(key::Code::Minus));
+        let cs = |code| KeyBinding {
+            ctrl: true,
+            shift: true,
+            alt: false,
+            code,
+        };
+        m.insert(Action::ZoomIn, n(key::Code::Equal));
+        m.insert(Action::ZoomOut, n(key::Code::Minus));
         m.insert(Action::ZoomFit, c(key::Code::Digit0));
-        m.insert(Action::UiScaleUp, n(key::Code::Equal));
-        m.insert(Action::UiScaleDown, n(key::Code::Minus));
-        m.insert(Action::UiScaleReset, n(key::Code::Digit0));
+        m.insert(Action::UiScaleUp, cs(key::Code::Equal));
+        m.insert(Action::UiScaleDown, cs(key::Code::Minus));
+        m.insert(Action::UiScaleReset, cs(key::Code::Digit0));
         m.insert(Action::RotateCw, n(key::Code::KeyR));
         m.insert(
             Action::RotateCcw,
@@ -827,6 +833,53 @@ mod tests {
             hidden.is_empty(),
             "these have a default key but no row in preferences, so the user \
              can neither see nor change it: {hidden:?}"
+        );
+    }
+
+    #[test]
+    fn plain_plus_and_minus_zoom_and_the_ui_scale_needs_ctrl_shift() {
+        let km = Keymap::default();
+        let none = keyboard::Modifiers::empty();
+        let ctrl_shift = keyboard::Modifiers::CTRL | keyboard::Modifiers::SHIFT;
+        let code = |c| Physical::Code(c);
+        assert_eq!(
+            km.resolve(&code(key::Code::Equal), &none),
+            Some(Action::ZoomIn)
+        );
+        assert_eq!(
+            km.resolve(&code(key::Code::Minus), &none),
+            Some(Action::ZoomOut)
+        );
+        assert_eq!(
+            km.resolve(&code(key::Code::Equal), &ctrl_shift),
+            Some(Action::UiScaleUp)
+        );
+        assert_eq!(
+            km.resolve(&code(key::Code::Minus), &ctrl_shift),
+            Some(Action::UiScaleDown)
+        );
+        assert_eq!(
+            km.resolve(&code(key::Code::Digit0), &ctrl_shift),
+            Some(Action::UiScaleReset)
+        );
+    }
+
+    #[test]
+    fn a_saved_keymap_keeps_the_zoom_keys_it_was_saved_with() {
+        let km = load(
+            "zoom_in = \"Ctrl+Equal\"\nzoom_out = \"Ctrl+Minus\"\nui_scale_up = \"Equal\"\nui_scale_down = \"Minus\"\n",
+        );
+        let none = keyboard::Modifiers::empty();
+        assert_eq!(
+            km.resolve(&Physical::Code(key::Code::Equal), &none),
+            Some(Action::UiScaleUp)
+        );
+        assert_eq!(
+            km.resolve(
+                &Physical::Code(key::Code::Equal),
+                &keyboard::Modifiers::CTRL
+            ),
+            Some(Action::ZoomIn)
         );
     }
 

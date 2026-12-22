@@ -696,6 +696,10 @@ impl App {
                 Task::done(Message::MediaSelected(path))
             }
             Event::Window(window::Event::Rescaled(scale)) => Task::done(Message::OsScale(scale)),
+            Event::Mouse(iced::mouse::Event::CursorLeft) => {
+                self.cursor_window = Vec2::splat(-1.0);
+                Task::none()
+            }
             Event::Keyboard(keyboard::Event::KeyPressed {
                 physical_key,
                 modifiers,
@@ -726,8 +730,8 @@ impl App {
                 Task::none()
             }
             Some(Action::PasteFromClipboard) => tasks::load_from_clipboard(),
-            Some(Action::ZoomIn) => Task::done(Message::ScaleUp(self.program.viewport_center())),
-            Some(Action::ZoomOut) => Task::done(Message::ScaleDown(self.program.viewport_center())),
+            Some(Action::ZoomIn) => Task::done(Message::ScaleUp(self.zoom_anchor())),
+            Some(Action::ZoomOut) => Task::done(Message::ScaleDown(self.zoom_anchor())),
             Some(Action::ZoomFit) => Task::done(Message::Fit),
             Some(Action::ZoomPreset(n)) => Task::done(Message::Scale(n as f32)),
             Some(Action::UiScaleUp) => Task::done(Message::UiScaleUp),
@@ -767,18 +771,37 @@ impl App {
             Some(Action::OpenMedia) => Task::done(Message::SelectMedia),
             Some(Action::CopyImage) => Task::done(Message::CopyImage),
             Some(Action::ExportImage) => Task::done(Message::ExportImage),
-            None => self.unbound_key(physical_key),
+            None => self.unbound_key(physical_key, modifiers),
         }
     }
 
-    fn unbound_key(&self, physical_key: Physical) -> Task<Message> {
-        self.unbound_key_message(physical_key)
+    fn unbound_key(&self, physical_key: Physical, modifiers: keyboard::Modifiers) -> Task<Message> {
+        self.unbound_key_message(physical_key, modifiers)
             .map_or_else(Task::none, Task::done)
     }
 
-    fn unbound_key_message(&self, physical_key: Physical) -> Option<Message> {
+    fn zoom_anchor(&self) -> Vec2 {
+        self.program
+            .window_to_viewer(self.cursor_window)
+            .unwrap_or_else(|| self.program.viewport_center())
+    }
+
+    fn unbound_key_message(
+        &self,
+        physical_key: Physical,
+        modifiers: keyboard::Modifiers,
+    ) -> Option<Message> {
         use keyboard::key::Code;
+        let plus_or_ctrl = !modifiers.alt() && (modifiers.control() || modifiers.shift());
         match physical_key {
+            Physical::Code(Code::NumpadAdd) => Some(Message::ScaleUp(self.zoom_anchor())),
+            Physical::Code(Code::NumpadSubtract) => Some(Message::ScaleDown(self.zoom_anchor())),
+            Physical::Code(Code::Equal) if plus_or_ctrl => {
+                Some(Message::ScaleUp(self.zoom_anchor()))
+            }
+            Physical::Code(Code::Minus) if modifiers.control() && !modifiers.alt() => {
+                Some(Message::ScaleDown(self.zoom_anchor()))
+            }
             Physical::Code(Code::Escape) => {
                 if self.context_menu.is_some() {
                     Some(Message::CloseContextMenu)
@@ -988,6 +1011,20 @@ mod tests {
         App::from_config(Config::default())
     }
 
+    fn messages(task: Task<Message>) -> Vec<Message> {
+        use futures::StreamExt;
+        let Some(stream) = iced_runtime::task::into_stream(task) else {
+            return Vec::new();
+        };
+        futures::executor::block_on(stream.collect::<Vec<_>>())
+            .into_iter()
+            .filter_map(|a| match a {
+                iced_runtime::Action::Output(m) => Some(m),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn image(width: u32, height: u32) -> MediaData {
         MediaData::Image(Box::new(ImageData::new(
             vec![200; (width * height * 4) as usize],
@@ -1041,13 +1078,77 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_zoom_keeps_the_pixel_under_the_cursor() {
+        let dir = folder("zoomkey", &["a.png"]);
+        let mut app = app();
+        open(&mut app, dir.join("a.png"), image(800, 600));
+        app.program.set_bounds(iced::Rectangle {
+            x: 100.0,
+            y: 40.0,
+            width: 400.0,
+            height: 300.0,
+        });
+        app.program.fit();
+        let _ = app.update(Message::CursorWindow(Vec2::new(150.0, 90.0)));
+        let local = Vec2::new(50.0, 50.0);
+        let before = app.program.screen_to_stage_uv(0, local).unwrap();
+        let task = app.handle_key(
+            Physical::Code(keyboard::key::Code::Equal),
+            keyboard::Modifiers::empty(),
+        );
+        for msg in messages(task) {
+            let _ = app.update(msg);
+        }
+        assert!(app.program.zoom() > 0.5, "the key did not zoom in");
+        let after = app.program.screen_to_stage_uv(0, local).unwrap();
+        assert!(
+            (after - before).length() < 1e-3,
+            "zooming moved the pixel under the cursor from {before:?} to {after:?}"
+        );
+        let _ = app.handle_event(Event::Mouse(iced::mouse::Event::CursorLeft));
+        assert_eq!(app.zoom_anchor(), app.program.viewport_center());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn numpad_and_ctrl_plus_minus_still_zoom_when_nothing_else_claims_them() {
+        use keyboard::key::Code;
+        let app = app();
+        let none = keyboard::Modifiers::empty();
+        let ctrl = keyboard::Modifiers::CTRL;
+        let shift = keyboard::Modifiers::SHIFT;
+        let up = |k, m| {
+            matches!(
+                app.unbound_key_message(Physical::Code(k), m),
+                Some(Message::ScaleUp(_))
+            )
+        };
+        let down = |k, m| {
+            matches!(
+                app.unbound_key_message(Physical::Code(k), m),
+                Some(Message::ScaleDown(_))
+            )
+        };
+        assert!(up(Code::NumpadAdd, none));
+        assert!(down(Code::NumpadSubtract, none));
+        assert!(up(Code::Equal, ctrl));
+        assert!(
+            up(Code::Equal, shift),
+            "Shift+= is the + key on most layouts"
+        );
+        assert!(down(Code::Minus, ctrl));
+        assert!(!up(Code::Equal, keyboard::Modifiers::ALT));
+    }
+
+    #[test]
     fn escape_backs_out_of_the_innermost_thing_first() {
         use keyboard::key::Code;
         let esc = Physical::Code(Code::Escape);
         let dir = folder("escape", &["a.png"]);
         let mut app = app();
         open(&mut app, dir.join("a.png"), image(40, 30));
-        let press = |app: &mut App| match app.unbound_key_message(esc) {
+        let press = |app: &mut App| match app.unbound_key_message(esc, keyboard::Modifiers::empty())
+        {
             Some(msg) => {
                 let _ = app.update(msg);
                 true
