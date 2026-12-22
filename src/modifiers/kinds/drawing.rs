@@ -196,9 +196,9 @@ impl Pen {
                 "Corners",
                 self.radius,
                 Some(d.radius),
-                0.0..=65536.0,
-                0.5,
-                Fmt::num(0).suffix("px"),
+                0.0..=100.0,
+                1.0,
+                Fmt::num(0).suffix("%"),
                 set(|p, v| p.radius = v),
             ));
         }

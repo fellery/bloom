@@ -35,7 +35,7 @@ use crate::styles::{
     RULE_HEIGHT, bar_style, color_swatch_style, info_section_header_style, muted_text,
     panel_divider_style, svg_color_style,
 };
-use crate::ui::{format_duration, with_tooltip_delay};
+use crate::ui::{format_duration, format_duration_of, with_tooltip_delay};
 use crate::wgpu::view_program::{Histogram as HistogramData, ViewProgram};
 use crate::widgets::histogram::Histogram;
 
@@ -366,11 +366,7 @@ pub fn view<'a>(
     if let Some(v) = &video {
         image_rows.push(row_item(
             "Position",
-            format!(
-                "{} / {}",
-                format_duration(v.position),
-                format_duration(v.duration)
-            ),
+            format_duration_of(v.position, v.duration),
             muted,
         ));
         if v.frame_count > 0 {
@@ -435,7 +431,7 @@ pub fn view<'a>(
     {
         anim_rows.push(row_item(
             "Time",
-            format!("{} – {}", format_duration(ts), format_duration(dur)),
+            format!("{} – {}", format_duration_of(ts, dur), format_duration(dur)),
             muted,
         ));
     }

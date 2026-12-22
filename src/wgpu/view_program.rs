@@ -188,6 +188,7 @@ pub struct ViewProgram {
     pub mipmap_zoom_out: bool,
     pub smooth_zoom_in: bool,
     pub loop_animations: bool,
+    animation_speed: f64,
     uploaded_mipmap_zoom_out: bool,
     cursor_image_pos: Option<Vec2>,
     panning: bool,
@@ -254,6 +255,7 @@ impl Default for ViewProgram {
             mipmap_zoom_out: true,
             smooth_zoom_in: false,
             loop_animations: true,
+            animation_speed: 1.0,
             uploaded_mipmap_zoom_out: true,
             modifiers: Arc::new(Vec::new()),
             crop_tool_active: false,
@@ -595,6 +597,7 @@ impl ViewProgram {
 
     pub fn set_animation(&mut self, mut anim: Animation) {
         anim.set_looping(self.loop_animations);
+        anim.set_speed(self.animation_speed);
         let first = Arc::clone(anim.current_image());
         let framing = self.crop_fractions();
         self.image_size = vec2(first.width as f32, first.height as f32);
@@ -670,6 +673,13 @@ impl ViewProgram {
             && let Some(frame) = anim.tick(now)
         {
             self.image = Some(frame);
+        }
+    }
+
+    pub fn set_animation_speed(&mut self, speed: f64) {
+        self.animation_speed = speed;
+        if let Some(ref mut anim) = self.animation {
+            anim.set_speed(speed);
         }
     }
 

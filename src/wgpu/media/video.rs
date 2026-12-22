@@ -46,6 +46,15 @@
 //! format, and swscale aborts the process when asked to convert from none. A
 //! frame whose size or format differs from the last one rebuilds it, and every
 //! frame is scaled to the size the video opened at.
+//!
+//! Playback speed scales the clock. With audio, the decode thread runs the
+//! resampled sound through ffmpeg's atempo filter, which changes its tempo
+//! without changing its pitch, and the audio clock counts each played sample
+//! as speed samples of the stream. Changing the speed re-seeks to the current
+//! position: the ring still holds sound stretched for the old speed, and the
+//! seek is what empties it and rebuilds the filter for the new one. If the
+//! filter cannot be built the sound is dropped rather than played at the
+//! wrong speed, and the clock runs on wall time alone.
 
 use std::collections::VecDeque;
 use std::io::Error;
@@ -131,6 +140,7 @@ struct AvClock {
     anchor_pts: Duration,
     anchor_instant: Instant,
     paused: bool,
+    speed: f64,
 }
 
 impl AvClock {
@@ -139,6 +149,7 @@ impl AvClock {
             anchor_pts: Duration::ZERO,
             anchor_instant: Instant::now(),
             paused: true,
+            speed: 1.0,
         }
     }
 
@@ -146,8 +157,14 @@ impl AvClock {
         if self.paused {
             self.anchor_pts
         } else {
-            self.anchor_pts + self.anchor_instant.elapsed()
+            self.anchor_pts + self.anchor_instant.elapsed().mul_f64(self.speed)
         }
+    }
+
+    fn set_speed(&mut self, speed: f64) {
+        self.anchor_pts = self.now();
+        self.anchor_instant = Instant::now();
+        self.speed = speed;
     }
 
     fn pause(&mut self) {
@@ -184,6 +201,7 @@ pub struct VideoState {
     ended: bool,
     stall_clock: Option<Duration>,
     decoder_gone: bool,
+    speed: f32,
 }
 
 impl VideoState {
@@ -234,6 +252,7 @@ impl VideoState {
             ended: false,
             stall_clock: None,
             decoder_gone: false,
+            speed: 1.0,
         })
     }
 
@@ -402,6 +421,20 @@ impl VideoState {
         }
     }
 
+    pub fn set_speed(&mut self, speed: f32) {
+        if speed == self.speed {
+            return;
+        }
+        self.speed = speed;
+        match &self.audio {
+            Some(audio) => {
+                audio.set_speed(speed);
+                self.seek(self.position, true);
+            }
+            None => self.clock.set_speed(speed as f64),
+        }
+    }
+
     pub fn is_seeking(&self) -> bool {
         self.awaiting_seek
     }
@@ -417,7 +450,7 @@ impl VideoState {
 
     pub fn tick_interval(&self) -> Duration {
         let fps = if self.info.avg_fps > 1.0 {
-            self.info.avg_fps.clamp(24.0, 120.0)
+            (self.info.avg_fps * self.speed as f64).clamp(24.0, 120.0)
         } else {
             60.0
         };
@@ -797,6 +830,66 @@ fn blocking_send_front(
     }
 }
 
+struct Tempo {
+    graph: ffmpeg::filter::Graph,
+    next_pts: i64,
+}
+
+impl Tempo {
+    fn for_clock(params: &AudioParams) -> Result<Option<Self>, ffmpeg::Error> {
+        let speed = params.clock.speed();
+        if speed == 1.0 {
+            return Ok(None);
+        }
+        let rate = params.sample_rate;
+        let layout = if params.channels == 1 {
+            "mono"
+        } else {
+            "stereo"
+        };
+        let find = |name| ffmpeg::filter::find(name).ok_or(ffmpeg::Error::FilterNotFound);
+        let mut graph = ffmpeg::filter::Graph::new();
+        graph.add(
+            &find("abuffer")?,
+            "in",
+            &format!(
+                "time_base=1/{rate}:sample_rate={rate}:sample_fmt=flt:channel_layout={layout}"
+            ),
+        )?;
+        graph.add(&find("abuffersink")?, "out", "")?;
+        graph.output("in", 0)?.input("out", 0)?.parse(&format!(
+            "atempo={speed},aformat=sample_fmts=flt:channel_layouts={layout}"
+        ))?;
+        graph.validate()?;
+        Ok(Some(Self { graph, next_pts: 0 }))
+    }
+
+    fn push(&mut self, frame: &mut ffmpeg::frame::Audio) -> Result<(), ffmpeg::Error> {
+        frame.set_pts(Some(self.next_pts));
+        self.next_pts += frame.samples() as i64;
+        match self.graph.get("in") {
+            Some(mut ctx) => ctx.source().add(frame),
+            None => Err(ffmpeg::Error::FilterNotFound),
+        }
+    }
+
+    fn pull(&mut self, out: &mut ffmpeg::frame::Audio) -> bool {
+        self.graph
+            .get("out")
+            .is_some_and(|mut ctx| ctx.sink().frame(out).is_ok())
+    }
+}
+
+fn push_audio_frame(
+    params: &mut AudioParams,
+    cmd_rx: &Receiver<VideoCommand>,
+    frame: &ffmpeg::frame::Audio,
+) -> Flow {
+    let count = frame.samples() * params.channels as usize;
+    let samples: &[f32] = bytemuck::cast_slice(&frame.data(0)[..count * 4]);
+    push_audio(params, cmd_rx, samples)
+}
+
 fn push_audio(
     params: &mut AudioParams,
     cmd_rx: &Receiver<VideoCommand>,
@@ -899,6 +992,11 @@ fn run_decode(
         audio_decoder = Some(adec);
         resampler = Some(resamp);
     }
+    let build_tempo = |params: &AudioParams| {
+        Tempo::for_clock(params).map_err(|e| eprintln!("audio tempo filter failed: {e}"))
+    };
+    let mut tempo = audio.as_ref().map_or(Ok(None), build_tempo);
+    let mut stretched = ffmpeg::frame::Audio::empty();
 
     let mut decoded = ffmpeg::frame::Video::empty();
     let mut decoded_audio = ffmpeg::frame::Audio::empty();
@@ -927,6 +1025,7 @@ fn run_decode(
                 adec.flush();
             }
             if let Some(params) = &audio {
+                tempo = build_tempo(params);
                 params.clock.request_clear();
                 let deadline = Instant::now() + Duration::from_millis(50);
                 while params.clock.clear_pending()
@@ -1005,9 +1104,21 @@ fn run_decode(
                     if resamp.run(&decoded_audio, &mut out).is_err() {
                         continue;
                     }
-                    let count = out.samples() * params.channels as usize;
-                    let samples: &[f32] = bytemuck::cast_slice(&out.data(0)[..count * 4]);
-                    match push_audio(params, cmd_rx, samples) {
+                    let flow = match tempo.as_mut() {
+                        Ok(None) => push_audio_frame(params, cmd_rx, &out),
+                        Ok(Some(t)) => {
+                            if t.push(&mut out).is_err() {
+                                continue;
+                            }
+                            let mut flow = Flow::Continue;
+                            while matches!(flow, Flow::Continue) && t.pull(&mut stretched) {
+                                flow = push_audio_frame(params, cmd_rx, &stretched);
+                            }
+                            flow
+                        }
+                        Err(()) => Flow::Continue,
+                    };
+                    match flow {
                         Flow::Continue => {}
                         Flow::Stop => return Ok(()),
                         Flow::Seek(target, precise) => {
@@ -1269,6 +1380,120 @@ mod tests {
         panic!("the seek never landed");
     }
 
+    fn stretched_length(speed: f32) -> Option<usize> {
+        let (params, _consumer) = super::super::audio::detached_params(48_000, 2, 1024);
+        params.clock.set_speed(speed);
+        let mut tempo = Tempo::for_clock(&params).expect("build the tempo filter")?;
+        let mut stretched = ffmpeg::frame::Audio::empty();
+        let mut total = 0;
+        for chunk in 0..50 {
+            let mut frame = ffmpeg::frame::Audio::new(
+                Sample::F32(SampleType::Packed),
+                960,
+                ffmpeg::ChannelLayout::STEREO,
+            );
+            frame.set_rate(48_000);
+            let samples: &mut [f32] = bytemuck::cast_slice_mut(frame.data_mut(0));
+            for (i, s) in samples.iter_mut().enumerate() {
+                let t = (chunk * 960 + i / 2) as f32 / 48_000.0;
+                *s = (t * 440.0 * std::f32::consts::TAU).sin() * 0.5;
+            }
+            tempo.push(&mut frame).expect("push");
+            while tempo.pull(&mut stretched) {
+                total += stretched.samples();
+            }
+        }
+        Some(total)
+    }
+
+    #[test]
+    fn the_tempo_filter_shortens_and_lengthens_the_sound_by_the_speed() {
+        init_ffmpeg().unwrap();
+        assert_eq!(stretched_length(1.0), None, "normal speed builds no filter");
+        let fast = stretched_length(2.0).unwrap();
+        assert!(
+            (22_000..=24_100).contains(&fast),
+            "a second of sound at 2x came out as {fast} samples, not about 24000"
+        );
+        let slow = stretched_length(0.5).unwrap();
+        assert!(
+            (92_000..=96_100).contains(&slow),
+            "a second of sound at 0.5x came out as {slow} samples, not about 96000"
+        );
+    }
+
+    #[test]
+    fn a_silent_video_at_double_speed_runs_its_clock_twice_as_fast() {
+        let Some(path) = clip(
+            "speed.mp4",
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=32x32:rate=25:duration=5",
+                "-c:v",
+                "mpeg2video",
+            ],
+        ) else {
+            return;
+        };
+        let mut v = VideoState::new(probe_video(&path).expect("probe")).expect("open");
+        v.set_speed(2.0);
+        v.play();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(600) {
+            v.present();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let at = v.position();
+        assert!(
+            (Duration::from_millis(1000)..Duration::from_millis(1500)).contains(&at),
+            "after 600ms at 2x the video is at {at:?}, not about 1.2s"
+        );
+    }
+
+    #[test]
+    fn a_video_with_sound_at_double_speed_keeps_its_clock_on_the_stretched_sound() {
+        let Some(path) = clip(
+            "speed_audio.mp4",
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=32x32:rate=25:duration=6",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=6",
+                "-c:v",
+                "mpeg2video",
+                "-c:a",
+                "aac",
+                "-shortest",
+            ],
+        ) else {
+            return;
+        };
+        let mut v = VideoState::new(probe_video(&path).expect("probe")).expect("open");
+        v.set_volume(0.0);
+        if !v.has_audio() {
+            eprintln!("no audio device, so only the silent clock was checked");
+        }
+        v.set_speed(2.0);
+        landed(&mut v);
+        v.play();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(800) {
+            v.present();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let at = v.position();
+        assert!(
+            (Duration::from_millis(1200)..Duration::from_millis(2000)).contains(&at),
+            "after 800ms at 2x the video is at {at:?}, not about 1.6s"
+        );
+    }
+
     #[test]
     fn a_stream_that_starts_late_plays_from_zero() {
         let Some(path) = offset_ts() else {
@@ -1415,6 +1640,7 @@ mod tests {
             ended: false,
             stall_clock: None,
             decoder_gone: false,
+            speed: 1.0,
         }
     }
 

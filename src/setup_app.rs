@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use clap::Parser;
 use futures::{SinkExt, StreamExt};
@@ -24,6 +24,10 @@ use iced::widget::{
 use iced::{Background, Border, Element, Length, Size, Task, Theme, window};
 
 use crate::setup::install::{self, Installed, Options, Places};
+
+static LOGO: LazyLock<image::Handle> = LazyLock::new(|| {
+    image::Handle::from_bytes(include_bytes!("../assets/logo/bloom64.png").as_slice())
+});
 use crate::setup::{EXE, msi, payload, reg};
 use crate::styles::{
     self, MONO_MEDIUM, PAD, modifier_add_button_style, muted_text, pref_section_rule_style,
@@ -459,11 +463,7 @@ impl Setup {
         let theme = self.theme();
         let muted = muted_text(&theme);
         let header = row![
-            image(image::Handle::from_bytes(
-                include_bytes!("../assets/logo/bloom64.png").as_slice()
-            ))
-            .width(44)
-            .height(44),
+            image(LOGO.clone()).width(44).height(44),
             column![
                 text("Bloom").size(22).font(MONO_MEDIUM),
                 text(format!("Version {VERSION}")).size(11).color(muted),

@@ -3,7 +3,7 @@
     "title": "Features",
     "section": "Overview",
     "url": "index.html",
-    "text": "GPU rendering wgpu mipmaps 98 file types formats jpeg png webp heic jpeg xl psd svg dicom raw animation gif apng animated video mp4 mov mkv webm audio frame stepping modifiers non-destructive pipeline draw straight line shift-click text brush strokes canvas huge images 2500 MP info panel exif dimensions pixel color rgb histogram export crop rotation 100% local no telemetry no accounts no network analytics"
+    "text": "GPU rendering wgpu mipmaps 98 file types formats jpeg png webp heic jpeg xl psd svg dicom raw animation gif apng animated video mp4 mov mkv webm audio frame stepping playback speed modifiers non-destructive pipeline draw straight line shift-click text brush strokes canvas huge images 2500 MP info panel exif dimensions pixel color rgb histogram export crop rotation 100% local no telemetry no accounts no network analytics"
   },
   {
     "title": "Getting started",
@@ -39,7 +39,7 @@
     "title": "Keyboard shortcuts",
     "section": "Reference",
     "url": "shortcuts.html",
-    "text": "keyboard shortcuts rebindable preferences navigation next previous image toggle fullscreen open media copy paste edits stack export delete recycle bin trash tools select crop draw text undo redo brush eraser x brush size playback play pause frame first last mute view show original before after compare zoom in out plus minus numpad cursor fit to viewport focus zoom entry ui scale rotate cw ccw flip mirror horizontal vertical toggle info panel edit panel checkerboard pixel grid bottom bar ctrl space home end escape esc enter apply cancel crop nudge arrows ratio aspect square 1:1 4:5 16:9 reset leave fullscreen close menu stop typing shape shapes rectangle square ellipse circle line arrow"
+    "text": "keyboard shortcuts rebindable preferences navigation next previous image toggle fullscreen open media copy paste edits stack export delete recycle bin trash tools select crop draw text undo redo brush eraser x brush size playback play pause frame first last mute speed faster slower view show original before after compare zoom in out plus minus numpad cursor fit to viewport focus zoom entry ui scale rotate cw ccw flip mirror horizontal vertical toggle info panel edit panel checkerboard pixel grid bottom bar ctrl space home end escape esc enter apply cancel crop nudge arrows ratio aspect square 1:1 4:5 16:9 reset leave fullscreen close menu stop typing shape shapes rectangle square ellipse circle line arrow"
   },
   {
     "title": "Mouse",

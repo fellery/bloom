@@ -1,18 +1,19 @@
 //! The scrubber row shown for animations and video: timeline, transport, and
-//! the trim handles when a trim modifier is being edited.
+//! the trim handles when a trim modifier is being edited, and the playback
+//! speed.
 
 use std::time::Duration;
 
 use iced::alignment::Vertical;
 use iced::widget::tooltip::Position;
-use iced::widget::{container, row, text};
+use iced::widget::{container, pick_list, row, text};
 use iced::{Element, Length};
 
-use crate::app::{EditMsg, Message, TransportMsg};
+use crate::app::{EditMsg, Message, SPEEDS, Speed, TransportMsg};
 use crate::keybinds::{Action, Keymap};
 use crate::modifiers::ModifierParam;
 use crate::styles::{BAR_HEIGHT, PAD, bar_style};
-use crate::ui::{format_duration, svg_button, with_tooltip_key};
+use crate::ui::{format_duration, format_duration_of, svg_button, with_tooltip, with_tooltip_key};
 use crate::widgets::timeline::{Timeline, TrimEdge};
 use crate::widgets::value_slider::{Fmt, ValueSlider};
 
@@ -26,6 +27,7 @@ pub fn view<'a>(
     timestamp: Option<(Duration, Duration)>,
     volume: Option<f32>,
     muted: bool,
+    speed: Speed,
     keymap: &Keymap,
     trim: Option<TrimHandles>,
 ) -> Element<'a, Message> {
@@ -105,7 +107,7 @@ pub fn view<'a>(
     }
 
     let label = timestamp
-        .map(|(ts, dur)| format!("{} – {}", format_duration(ts), format_duration(dur)))
+        .map(|(ts, dur)| format!("{} – {}", format_duration_of(ts, dur), format_duration(dur)))
         .unwrap_or_default();
 
     let label_widget = container(text(label).size(11).font(crate::styles::MONO))
@@ -123,7 +125,16 @@ pub fn view<'a>(
             }
         });
 
-    let mut bar = row![controls, timeline, label_widget]
+    let speed_picker = with_tooltip(
+        pick_list(SPEEDS, Some(speed), |s| TransportMsg::SetSpeed(s).into())
+            .text_size(11)
+            .font(crate::styles::MONO)
+            .padding([2.0, PAD]),
+        "Playback speed",
+        Position::Top,
+    );
+
+    let mut bar = row![controls, timeline, label_widget, speed_picker]
         .height(Length::Fixed(BAR_HEIGHT))
         .width(Length::Fill)
         .align_y(Vertical::Center)

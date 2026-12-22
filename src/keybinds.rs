@@ -52,6 +52,8 @@ pub enum Action {
     FrameNext,
     FramePrev,
     ToggleMute,
+    SpeedUp,
+    SpeedDown,
     ToggleInfoPanel,
     ToggleEditPanel,
     ToggleCheckerboard,
@@ -128,6 +130,8 @@ impl Action {
             Self::FrameNext => "Next frame".into(),
             Self::FramePrev => "Previous frame".into(),
             Self::ToggleMute => "Toggle mute".into(),
+            Self::SpeedUp => "Faster playback".into(),
+            Self::SpeedDown => "Slower playback".into(),
             Self::ToggleInfoPanel => "Toggle info panel".into(),
             Self::ToggleEditPanel => "Toggle edit panel".into(),
             Self::ToggleCheckerboard => "Toggle checkerboard".into(),
@@ -178,6 +182,8 @@ impl Action {
             Self::FrameNext => "Step forward one frame",
             Self::FramePrev => "Step back one frame",
             Self::ToggleMute => "Mute or unmute audio",
+            Self::SpeedUp => "Play video and animations faster, up to 2x",
+            Self::SpeedDown => "Play video and animations slower, down to 0.5x",
             Self::ToggleInfoPanel => "Show or hide the image info panel",
             Self::ToggleEditPanel => "Show or hide the edit panel",
             Self::ToggleCheckerboard => "Show or hide the checkerboard background",
@@ -238,7 +244,9 @@ impl Action {
             | Self::FrameLast
             | Self::FrameNext
             | Self::FramePrev
-            | Self::ToggleMute => KeyCategory::Playback,
+            | Self::ToggleMute
+            | Self::SpeedUp
+            | Self::SpeedDown => KeyCategory::Playback,
         }
     }
 
@@ -299,6 +307,8 @@ impl Action {
             Action::FrameNext,
             Action::FrameLast,
             Action::ToggleMute,
+            Action::SpeedDown,
+            Action::SpeedUp,
         ]
     }
 }
@@ -639,6 +649,8 @@ impl Default for Keymap {
         m.insert(Action::FrameNext, n(key::Code::Period));
         m.insert(Action::FramePrev, n(key::Code::Comma));
         m.insert(Action::ToggleMute, n(key::Code::KeyM));
+        m.insert(Action::SpeedUp, shifted(key::Code::Period));
+        m.insert(Action::SpeedDown, shifted(key::Code::Comma));
         m.insert(Action::ToggleInfoPanel, n(key::Code::KeyI));
         m.insert(Action::ToggleEditPanel, n(key::Code::KeyE));
         m.insert(Action::ToggleCheckerboard, n(key::Code::KeyB));
@@ -745,6 +757,8 @@ pub(crate) struct KeymapFile {
     pub frame_next: Option<String>,
     pub frame_prev: Option<String>,
     pub toggle_mute: Option<String>,
+    pub speed_up: Option<String>,
+    pub speed_down: Option<String>,
     pub toggle_info_panel: Option<String>,
     pub toggle_edit_panel: Option<String>,
     pub toggle_checkerboard: Option<String>,
@@ -809,6 +823,8 @@ impl From<&Keymap> for KeymapFile {
             frame_next: bind(Action::FrameNext),
             frame_prev: bind(Action::FramePrev),
             toggle_mute: bind(Action::ToggleMute),
+            speed_up: bind(Action::SpeedUp),
+            speed_down: bind(Action::SpeedDown),
             toggle_info_panel: bind(Action::ToggleInfoPanel),
             toggle_edit_panel: bind(Action::ToggleEditPanel),
             toggle_checkerboard: bind(Action::ToggleCheckerboard),
@@ -868,6 +884,8 @@ impl From<KeymapFile> for Keymap {
             (f.frame_next, Action::FrameNext),
             (f.frame_prev, Action::FramePrev),
             (f.toggle_mute, Action::ToggleMute),
+            (f.speed_up, Action::SpeedUp),
+            (f.speed_down, Action::SpeedDown),
             (f.toggle_info_panel, Action::ToggleInfoPanel),
             (f.toggle_edit_panel, Action::ToggleEditPanel),
             (f.toggle_checkerboard, Action::ToggleCheckerboard),

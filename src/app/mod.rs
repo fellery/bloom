@@ -12,7 +12,7 @@ mod history;
 mod transport;
 
 pub use edit::{EditMsg, EditState, Tool};
-pub use transport::{TransportMsg, TransportState};
+pub use transport::{SPEEDS, Speed, TransportMsg, TransportState};
 
 pub const TRASH: &str = if cfg!(windows) {
     "Recycle Bin"
@@ -1013,6 +1013,8 @@ impl App {
             Some(Action::FrameLast) => self.frame_or_file(TransportMsg::FrameLast, Message::Last),
             Some(Action::FrameNext) => self.transport_key(TransportMsg::FrameNext),
             Some(Action::FramePrev) => self.transport_key(TransportMsg::FramePrev),
+            Some(Action::SpeedUp) => self.transport_key(TransportMsg::StepSpeed(true)),
+            Some(Action::SpeedDown) => self.transport_key(TransportMsg::StepSpeed(false)),
             Some(Action::ToggleMute) => {
                 if self.transport.volume_indicator().0.is_some() {
                     Task::done(TransportMsg::ToggleMute.into())
@@ -1197,6 +1199,7 @@ impl App {
                 timestamp,
                 volume,
                 muted,
+                self.transport.speed(),
                 &self.config.keymap,
                 self.trim_handles(),
             ));

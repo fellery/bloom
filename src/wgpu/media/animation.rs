@@ -3,6 +3,10 @@
 //! Every frame is decoded and held, with its own delay, so stepping backward
 //! costs nothing. Video goes through the `av` path instead, where holding all
 //! the frames is not an option.
+//!
+//! Playback speed divides each frame's delay when its deadline is set, so the
+//! timestamps stay in the clip's own time. Changing it rescales the time left
+//! on the current frame.
 
 use std::io::Error;
 use std::sync::Arc;
@@ -27,6 +31,7 @@ pub struct Animation {
     deadline: Instant,
     looping: bool,
     ended: bool,
+    speed: f64,
 }
 
 impl Animation {
@@ -44,7 +49,22 @@ impl Animation {
             deadline: Instant::now() + first_delay,
             looping: true,
             ended: false,
+            speed: 1.0,
         })
+    }
+
+    fn delay(&self, index: usize) -> Duration {
+        self.frames[index].delay.div_f64(self.speed)
+    }
+
+    pub fn set_speed(&mut self, speed: f64) {
+        if speed <= 0.0 || speed == self.speed {
+            return;
+        }
+        let now = Instant::now();
+        let remaining = self.deadline.saturating_duration_since(now);
+        self.deadline = now + remaining.mul_f64(self.speed / speed);
+        self.speed = speed;
     }
 
     pub fn set_looping(&mut self, looping: bool) {
@@ -90,7 +110,7 @@ impl Animation {
         let index = index.min(self.frames.len() - 1);
         self.current = index;
         self.current_timestamp = self.frames[..index].iter().map(|f| f.delay).sum();
-        self.deadline = Instant::now() + self.frames[index].delay;
+        self.deadline = Instant::now() + self.delay(index);
         self.ended = false;
         Arc::clone(&self.frames[index].data)
     }
@@ -98,7 +118,7 @@ impl Animation {
     pub fn resume(&mut self) {
         let now = Instant::now();
         let remaining = self.deadline.saturating_duration_since(now);
-        self.deadline = now + remaining.max(self.frames[self.current].delay);
+        self.deadline = now + remaining.max(self.delay(self.current));
     }
 
     pub fn tick(&mut self, now: Instant) -> Option<Arc<ImageData>> {
@@ -119,7 +139,7 @@ impl Animation {
             if self.current == 0 {
                 self.current_timestamp = Duration::ZERO;
             }
-            self.deadline += self.frames[self.current].delay;
+            self.deadline += self.delay(self.current);
             if self.deadline > now {
                 break;
             }
@@ -164,5 +184,27 @@ mod tests {
         assert!(anim.tick(anim.deadline).is_none());
         assert!(anim.ended());
         assert_eq!(anim.current_index(), 1);
+    }
+
+    #[test]
+    fn speed_divides_the_frame_delays_without_moving_the_timestamps() {
+        let mut anim = clip(5);
+        anim.set_speed(2.0);
+        anim.seek(0);
+        let start = anim.deadline - Duration::from_millis(5);
+        anim.tick(start + Duration::from_millis(21));
+        assert_eq!(
+            anim.current_index(),
+            4,
+            "21ms at 2x is past four 10ms frames"
+        );
+        assert_eq!(anim.current_timestamp(), Duration::from_millis(40));
+        let before = anim.time_until_next_frame();
+        anim.set_speed(0.5);
+        let left = anim.time_until_next_frame();
+        assert!(
+            left > before * 3 && left <= before * 4,
+            "going from 2x to 0.5x turned {before:?} left on the frame into {left:?}"
+        );
     }
 }

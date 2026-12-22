@@ -29,12 +29,20 @@ pub fn hex_color([r, g, b, a]: [u8; 4]) -> String {
 }
 
 pub fn format_duration(d: Duration) -> String {
+    format_duration_of(d, d)
+}
+
+pub fn format_duration_of(d: Duration, total: Duration) -> String {
     let ms = d.as_millis();
     let secs = ms / 1000;
     let mins = secs / 60;
     let secs = secs % 60;
     let rem = ms % 1000;
-    format!("{mins}:{secs:02}.{rem:03}")
+    if total.as_secs() >= 3600 {
+        format!("{}:{:02}:{secs:02}.{rem:03}", mins / 60, mins % 60)
+    } else {
+        format!("{mins}:{secs:02}.{rem:03}")
+    }
 }
 
 pub fn svg_button<'a>(icon: &'static [u8], msg: Message) -> Element<'a, Message> {
@@ -140,5 +148,21 @@ pub fn svg_button_toggle<'a>(
         svg_button_active(icon, msg)
     } else {
         svg_button(icon, msg)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durations_show_hours_once_the_media_runs_an_hour() {
+        let t = |s: f64| Duration::from_secs_f64(s);
+        assert_eq!(format_duration(t(65.25)), "1:05.250");
+        assert_eq!(format_duration(t(3599.0)), "59:59.000");
+        assert_eq!(format_duration(t(3600.0)), "1:00:00.000");
+        assert_eq!(format_duration(t(37_230.5)), "10:20:30.500");
+        assert_eq!(format_duration_of(t(65.0), t(5400.0)), "0:01:05.000");
+        assert_eq!(format_duration_of(t(65.0), t(600.0)), "1:05.000");
     }
 }

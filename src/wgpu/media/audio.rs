@@ -12,6 +12,13 @@
 //! ahead of the picture for good. A stream error marks the clock failed: the
 //! callback never runs again, so nothing will drain the ring, and the decode
 //! thread must stop waiting for room in it.
+//!
+//! At a playback speed other than 1 the decode thread time-stretches the sound
+//! before it reaches the ring, so each sample played stands for speed samples
+//! of the stream, and the clock scales both its count and its wall-time
+//! interpolation by the same factor. The speed only changes together with a
+//! seek, which empties the ring and restarts the count, so no sample stretched
+//! at one speed is ever counted at another.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -38,14 +45,40 @@ pub struct AudioClock {
     last_pos_us: AtomicU64,
     dropped: AtomicBool,
     failed: AtomicBool,
+    speed: AtomicU32,
 }
 
 impl AudioClock {
+    fn new(sample_rate: u32) -> Self {
+        Self {
+            sample_rate,
+            playing: AtomicBool::new(false),
+            samples_played: AtomicU64::new(0),
+            base_us: AtomicU64::new(0),
+            clear: AtomicBool::new(false),
+            volume: AtomicU32::new(1.0f32.to_bits()),
+            origin: Instant::now(),
+            last_advance_us: AtomicU64::new(0),
+            last_pos_us: AtomicU64::new(0),
+            dropped: AtomicBool::new(false),
+            failed: AtomicBool::new(false),
+            speed: AtomicU32::new(1.0f32.to_bits()),
+        }
+    }
+
+    pub fn speed(&self) -> f32 {
+        f32::from_bits(self.speed.load(Ordering::Relaxed))
+    }
+
+    pub(crate) fn set_speed(&self, speed: f32) {
+        self.speed.store(speed.to_bits(), Ordering::Relaxed);
+    }
+
     fn sample_position(&self) -> Duration {
         let frames = self.samples_played.load(Ordering::Relaxed);
         let base_us = self.base_us.load(Ordering::Relaxed);
         Duration::from_micros(base_us)
-            + Duration::from_secs_f64(frames as f64 / self.sample_rate as f64)
+            + Duration::from_secs_f64(frames as f64 * self.speed() as f64 / self.sample_rate as f64)
     }
 
     fn position(&self) -> Duration {
@@ -56,8 +89,8 @@ impl AudioClock {
         let last_advance = self.last_advance_us.load(Ordering::Relaxed);
         let last_pos = self.last_pos_us.load(Ordering::Relaxed);
         let now_us = self.origin.elapsed().as_micros() as u64;
-        let wall_pos =
-            Duration::from_micros(last_pos.saturating_add(now_us.saturating_sub(last_advance)));
+        let wall_us = (now_us.saturating_sub(last_advance) as f64 * self.speed() as f64) as u64;
+        let wall_pos = Duration::from_micros(last_pos.saturating_add(wall_us));
         sample_pos.max(wall_pos)
     }
 
@@ -157,19 +190,7 @@ impl AudioOutput {
         let rb = HeapRb::<f32>::new(capacity);
         let (producer, mut consumer) = rb.split();
 
-        let clock = Arc::new(AudioClock {
-            sample_rate,
-            playing: AtomicBool::new(false),
-            samples_played: AtomicU64::new(0),
-            base_us: AtomicU64::new(0),
-            clear: AtomicBool::new(false),
-            volume: AtomicU32::new(1.0f32.to_bits()),
-            origin: Instant::now(),
-            last_advance_us: AtomicU64::new(0),
-            last_pos_us: AtomicU64::new(0),
-            dropped: AtomicBool::new(false),
-            failed: AtomicBool::new(false),
-        });
+        let clock = Arc::new(AudioClock::new(sample_rate));
         let cb_clock = Arc::clone(&clock);
         let err_clock = Arc::clone(&clock);
 
@@ -251,6 +272,10 @@ impl AudioOutput {
     pub fn set_volume(&self, volume: f32) {
         self.clock.set_volume(volume);
     }
+
+    pub fn set_speed(&self, speed: f32) {
+        self.clock.set_speed(speed);
+    }
 }
 
 #[cfg(test)]
@@ -260,19 +285,7 @@ pub(crate) fn detached_params(
     capacity: usize,
 ) -> (AudioParams, ringbuf::HeapCons<f32>) {
     let (producer, consumer) = HeapRb::<f32>::new(capacity).split();
-    let clock = Arc::new(AudioClock {
-        sample_rate,
-        playing: AtomicBool::new(false),
-        samples_played: AtomicU64::new(0),
-        base_us: AtomicU64::new(0),
-        clear: AtomicBool::new(false),
-        volume: AtomicU32::new(1.0f32.to_bits()),
-        origin: Instant::now(),
-        last_advance_us: AtomicU64::new(0),
-        last_pos_us: AtomicU64::new(0),
-        dropped: AtomicBool::new(false),
-        failed: AtomicBool::new(false),
-    });
+    let clock = Arc::new(AudioClock::new(sample_rate));
     (
         AudioParams {
             producer,
@@ -282,4 +295,20 @@ pub(crate) fn detached_params(
         },
         consumer,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_sample_played_counts_as_speed_samples_of_the_stream() {
+        let clock = AudioClock::new(48_000);
+        clock.samples_played.store(48_000, Ordering::Relaxed);
+        assert_eq!(clock.position(), Duration::from_secs(1));
+        clock.set_speed(2.0);
+        assert_eq!(clock.position(), Duration::from_secs(2));
+        clock.set_speed(0.5);
+        assert_eq!(clock.position(), Duration::from_millis(500));
+    }
 }

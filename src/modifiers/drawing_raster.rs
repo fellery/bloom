@@ -16,7 +16,9 @@
 //! its outline: the shape minus the same shape inset by the width. That keeps
 //! the outline inside the dragged box, so an outlined and a filled shape from
 //! the same drag cover the same area. A rounded rectangle's inner edge has its
-//! radius shrunk by the width, so the band stays even around the corner.
+//! radius shrunk by the width, so the band stays even around the corner. The
+//! corner radius is a percentage of half the shorter side, so 100 rounds the
+//! short ends fully whatever the shape's size or the image's resolution.
 //!
 //! Shapes go into the same mask as strokes, so they composite, erase and undo
 //! the same way. While a shape is dragged only its end point changes, and the
@@ -354,8 +356,7 @@ impl DrawingLayerCache {
             Shape::Rect | Shape::Ellipse => {
                 let width = (!s.fill).then(|| (s.size * scale).max(1.0));
                 if s.shape == Shape::Rect {
-                    let radius = s.radius.max(0.0) * scale;
-                    self.fill_rect(a, b, width, radius)
+                    self.fill_rect(a, b, width, s.radius.clamp(0.0, 100.0) / 100.0)
                 } else {
                     self.fill_ellipse(a, b, width)
                 }
@@ -423,10 +424,11 @@ impl DrawingLayerCache {
         a: [f32; 2],
         b: [f32; 2],
         width: Option<f32>,
-        radius: f32,
+        round: f32,
     ) -> Option<Rect> {
         let (l, r) = (a[0].min(b[0]), a[0].max(b[0]));
         let (t, bt) = (a[1].min(b[1]), a[1].max(b[1]));
+        let radius = round * 0.5 * (r - l).min(bt - t);
         let rect = self.cover_box(l, t, r, bt);
         self.fill_with(rect, |px, py| {
             let outer = round_rect_cov([l, t, r, bt], radius, px, py);
@@ -960,7 +962,7 @@ mod tests {
     fn rounded_corners_cut_the_corner_and_keep_the_outline_even() {
         let r = |fill| {
             vec![Stroke {
-                radius: 20.0,
+                radius: 100.0 * 20.0 / 30.0,
                 ..shape(Shape::Rect, fill, [0.2, 0.2], [0.8, 0.8])
             }]
         };

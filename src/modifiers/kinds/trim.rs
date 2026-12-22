@@ -14,7 +14,7 @@ use iced::widget::{column, text};
 
 use crate::app::{EditMsg, Message};
 use crate::modifiers::{MediaTiming, ModifierImpl, ModifierParam, ViewCtx};
-use crate::ui::format_duration;
+use crate::ui::format_duration_of;
 use crate::widgets::value_slider::Fmt;
 
 use super::{finish, value_row};
@@ -76,8 +76,8 @@ fn readout<'a>(start: Duration, end: Duration, timing: MediaTiming) -> Element<'
         let (a, b) = (timing.frame_at(start), timing.frame_at(end));
         format!(
             "{} \u{2013} {}\nframe {} \u{2013} {} ({} kept)",
-            format_duration(start),
-            format_duration(end),
+            format_duration_of(start, timing.duration),
+            format_duration_of(end, timing.duration),
             a,
             b,
             b.saturating_sub(a),
@@ -85,9 +85,9 @@ fn readout<'a>(start: Duration, end: Duration, timing: MediaTiming) -> Element<'
     } else {
         format!(
             "{} \u{2013} {}\n{} kept",
-            format_duration(start),
-            format_duration(end),
-            format_duration(end.saturating_sub(start)),
+            format_duration_of(start, timing.duration),
+            format_duration_of(end, timing.duration),
+            format_duration_of(end.saturating_sub(start), timing.duration),
         )
     };
     text(label)

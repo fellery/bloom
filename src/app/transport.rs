@@ -4,6 +4,9 @@
 //! The two sources keep time differently. An animation advances by frame
 //! delays, a video by its own clock, so this layer holds the intent (playing,
 //! target position) and lets each source resolve it.
+//!
+//! Playback speed is one of SPEEDS and lasts for the session, across files,
+//! like the volume; it is not saved, so Bloom always starts at normal speed.
 
 use std::time::{Duration, Instant};
 
@@ -16,6 +19,38 @@ use crate::wgpu::media::video::{VideoInfo, VideoState};
 
 pub type TransportView = (usize, f32, Option<(Duration, Duration)>);
 
+pub const SPEEDS: [Speed; 7] = [
+    Speed(0.5),
+    Speed(0.75),
+    Speed(1.0),
+    Speed(1.25),
+    Speed(1.5),
+    Speed(1.75),
+    Speed(2.0),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Speed(pub f32);
+
+impl std::fmt::Display for Speed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}\u{d7}", self.0)
+    }
+}
+
+pub fn step_speed(current: Speed, faster: bool) -> Speed {
+    let at = SPEEDS
+        .iter()
+        .position(|s| s.0 >= current.0)
+        .unwrap_or(SPEEDS.len() - 1);
+    let at = match (faster, SPEEDS[at] == current) {
+        (true, true) => at + 1,
+        (true, false) => at,
+        (false, _) => at.saturating_sub(1),
+    };
+    SPEEDS[at.min(SPEEDS.len() - 1)]
+}
+
 #[derive(Debug, Clone)]
 pub enum TransportMsg {
     TogglePlayback,
@@ -27,6 +62,8 @@ pub enum TransportMsg {
     SetVolume(f32),
     CommitVolume,
     ToggleMute,
+    SetSpeed(Speed),
+    StepSpeed(bool),
     ScrubStart,
     ScrubEnd,
     Tick(Instant),
@@ -35,6 +72,7 @@ pub enum TransportMsg {
 pub struct TransportState {
     pub paused: bool,
     pub scrubbing: bool,
+    speed: Speed,
     #[cfg(feature = "av")]
     video: Option<VideoState>,
     #[cfg(feature = "av")]
@@ -52,6 +90,7 @@ impl TransportState {
         Self {
             paused: false,
             scrubbing: false,
+            speed: Speed(1.0),
             #[cfg(feature = "av")]
             video: None,
             #[cfg(feature = "av")]
@@ -89,7 +128,8 @@ impl TransportState {
         info: VideoInfo,
         program: &mut ViewProgram,
     ) -> Result<(), String> {
-        let state = VideoState::new(info).map_err(|e| format!("Video failed to open: {e}"))?;
+        let mut state = VideoState::new(info).map_err(|e| format!("Video failed to open: {e}"))?;
+        state.set_speed(self.speed.0);
         state.set_volume(if self.muted { 0.0 } else { self.volume });
         program.set_video_frame(std::sync::Arc::clone(&state.current), true);
         program.set_base_rotation(state.rotation());
@@ -173,6 +213,19 @@ impl TransportState {
             clock = frame_end;
         }
         Some(if found { (first, final_idx) } else { (0, 0) })
+    }
+
+    pub fn speed(&self) -> Speed {
+        self.speed
+    }
+
+    fn set_speed(&mut self, speed: Speed, program: &mut ViewProgram) {
+        self.speed = speed;
+        program.set_animation_speed(speed.0 as f64);
+        #[cfg(feature = "av")]
+        if let Some(video) = self.video.as_mut() {
+            video.set_speed(speed.0);
+        }
     }
 
     pub fn playback_active(&self, program: &ViewProgram) -> bool {
@@ -487,6 +540,11 @@ pub fn update(
                 _config.muted = state.muted;
             }
         }
+        TransportMsg::SetSpeed(speed) => state.set_speed(speed, program),
+        TransportMsg::StepSpeed(faster) => {
+            let speed = step_speed(state.speed, faster);
+            state.set_speed(speed, program);
+        }
         TransportMsg::ScrubStart => {
             state.scrubbing = true;
             #[cfg(feature = "av")]
@@ -552,6 +610,19 @@ mod tests {
 
     fn state() -> TransportState {
         TransportState::from_config(&Config::default())
+    }
+
+    #[test]
+    fn speed_steps_through_the_list_and_stops_at_either_end() {
+        let step = |s, faster| step_speed(Speed(s), faster).0;
+        assert_eq!(step(1.0, true), 1.25);
+        assert_eq!(step(1.0, false), 0.75);
+        assert_eq!(step(2.0, true), 2.0);
+        assert_eq!(step(0.5, false), 0.5);
+        assert_eq!(step(1.1, true), 1.25);
+        assert_eq!(step(1.1, false), 1.0);
+        assert_eq!(Speed(1.5).to_string(), "1.5\u{d7}");
+        assert_eq!(Speed(1.0).to_string(), "1\u{d7}");
     }
 
     #[test]
