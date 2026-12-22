@@ -9,6 +9,10 @@
 //! from the drawing itself rather than remembered here, so an undo moves the
 //! start of the next line back with it.
 //!
+//! Alt-click picks the color under the cursor into the brush instead of
+//! painting, and the brush circle gives way to a crosshair while Alt is held.
+//! The pick is an edit like any other, so it can be undone.
+//!
 //! Points closer together than MIN_POINT_DIST are dropped. The stroke stays
 //! continuous under a fast cursor anyway, because the raster walks the segment
 //! between consecutive points and stamps a dab every brush spacing. Keeping
@@ -43,6 +47,7 @@ struct State {
     drawing: bool,
     last_screen: Vec2,
     shift: bool,
+    alt: bool,
     nav: NavState,
 }
 
@@ -138,6 +143,7 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
 
         if let Event::Keyboard(keyboard::Event::ModifiersChanged(m)) = event {
             state.shift = m.shift();
+            state.alt = m.alt();
             return;
         }
 
@@ -148,6 +154,11 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
         match mouse_event {
             mouse::Event::ButtonPressed(mouse::Button::Left) => {
                 let Some(local) = local else { return };
+                if state.alt {
+                    shell.publish(EditMsg::PickColor(self.modifier_idx, local.x, local.y).into());
+                    shell.capture_event();
+                    return;
+                }
                 let Some(doc_uv) = self.program.screen_to_image_uv(local) else {
                     return;
                 };
@@ -219,9 +230,11 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
         if let Some(nav) = state.nav.interaction() {
             return nav;
         }
-        let over_brush = cursor
-            .position_in(layout.bounds())
-            .is_some_and(|p| self.shows_brush(vec2(p.x, p.y)));
+        let inside = cursor.position_in(layout.bounds());
+        if state.alt && !state.drawing && inside.is_some() {
+            return mouse::Interaction::Crosshair;
+        }
+        let over_brush = inside.is_some_and(|p| self.shows_brush(vec2(p.x, p.y)));
         if state.drawing || over_brush {
             mouse::Interaction::Hidden
         } else {
@@ -231,7 +244,7 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
 
     fn draw(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         renderer: &mut Renderer,
         _theme: &Theme,
         _style: &renderer::Style,
@@ -239,6 +252,9 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
         cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
+        if tree.state.downcast_ref::<State>().alt {
+            return;
+        }
         let bounds = layout.bounds();
         let Some(pos) = cursor.position_in(bounds) else {
             return;
@@ -331,6 +347,22 @@ mod tests {
         assert!(
             matches!(sent.as_slice(), [ModifierParam::DrawingStrokeStart([x, _])] if (x - 0.75).abs() < 1e-3),
             "a plain click must start a new stroke where it lands: {sent:?}"
+        );
+    }
+
+    #[test]
+    fn alt_click_picks_a_color_instead_of_painting() {
+        let mut h = Harness::new(
+            DrawOverlay::new(program(), 0, 10.0, [1.0; 3], None),
+            Size::new(400.0, 300.0),
+        );
+        h.modifiers(keyboard::Modifiers::ALT);
+        assert_eq!(h.interaction(h.center()), mouse::Interaction::Crosshair);
+        let at = h.center();
+        let sent = h.click(at);
+        assert!(
+            matches!(sent.as_slice(), [Message::Edit(EditMsg::PickColor(0, x, y))] if *x == at.x && *y == at.y),
+            "{sent:?}"
         );
     }
 

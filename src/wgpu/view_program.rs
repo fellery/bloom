@@ -614,6 +614,31 @@ impl ViewProgram {
         }
     }
 
+    /// The displayed color under a point of the viewport, or None off the image.
+    pub fn color_at(&self, screen: Vec2) -> Option<[u8; 4]> {
+        let img = self.screen_to_image_coords(screen)?;
+        if !(img.cmpge(Vec2::ZERO).all() && img.cmplt(self.image_size).all()) {
+            return None;
+        }
+        self.sample_source_pixel(img.x as u32, img.y as u32)
+    }
+
+    fn sample_source_pixel(&self, px: u32, py: u32) -> Option<[u8; 4]> {
+        if self.has_any_visible_modifier() {
+            self.with_rasters(
+                self.image_size.x as u32,
+                self.image_size.y as u32,
+                |text, drawing| self.sample_pixel(text, drawing, px, py),
+            )
+        } else {
+            let image = self.image.as_ref()?;
+            let idx = (py as usize * image.width as usize + px as usize) * 4;
+            let pixels = image.pixels_snapshot();
+            let p = pixels.get(idx..idx + 4)?;
+            Some([p[0], p[1], p[2], p[3]])
+        }
+    }
+
     pub fn set_cursor_from_window(&mut self, window_pos: Vec2) {
         let local = window_pos - vec2(self.bounds.x, self.bounds.y);
         self.set_cursor_pos(Some(local));
@@ -1266,21 +1291,7 @@ impl ViewProgram {
         let img = self.cursor_image_pos?;
         let (px, py) = (img.x as u32, img.y as u32);
         let uv = img / self.image_size;
-
-        let rgba = if self.has_any_visible_modifier() {
-            self.with_rasters(
-                self.image_size.x as u32,
-                self.image_size.y as u32,
-                |text, drawing| self.sample_pixel(text, drawing, px, py),
-            )?
-        } else {
-            let image = self.image.as_ref()?;
-            let idx = (py as usize * image.width as usize + px as usize) * 4;
-            let pixels = image.pixels_snapshot();
-            let p = pixels.get(idx..idx + 4)?;
-            [p[0], p[1], p[2], p[3]]
-        };
-        let info = Some((px, py, uv, rgba));
+        let info = Some((px, py, uv, self.sample_source_pixel(px, py)?));
 
         if let Some(key) = key
             && let Ok(mut guard) = self.eyedropper_cache.lock()

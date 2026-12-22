@@ -15,7 +15,7 @@
     "title": "Editing",
     "section": "Using bloom",
     "url": "editing.html",
-    "text": "editing non-destructive modifier stack add reorder drag remove retune reset compare original before after hold backslash double-click reset default compound undo redo history ctrl z y edit panel toggle e on-canvas tools select crop nudge arrows ratio reset draw text brush size preview is export never touch file ctrl scroll adjust value escape restore shift keep proportions aspect ratio ctrl from center enter apply esc cancel stop typing new text box click word jump line up down"
+    "text": "editing non-destructive modifier stack add reorder drag remove retune reset compare original before after hold backslash double-click reset default compound undo redo history eyedropper pick color alt-click ctrl z y edit panel toggle e on-canvas tools select crop nudge arrows ratio reset draw text brush size preview is export never touch file ctrl scroll adjust value escape restore shift keep proportions aspect ratio ctrl from center enter apply esc cancel stop typing new text box click word jump line up down"
   },
   {
     "title": "Info panel",
@@ -45,7 +45,7 @@
     "title": "Mouse",
     "section": "Reference",
     "url": "mouse.html",
-    "text": "mouse gestures back forward side buttons previous next image zoom in out scroll double-click fit 100% actual size pan drag middle-drag space open a file drag and drop context menu right-click right-click menu open file location copy color copy image copy file path export move to recycle bin trash delete toggle bottom bar copy pixel position coordinates ctrl scroll adjust value"
+    "text": "mouse gestures back forward side buttons previous next image zoom in out scroll double-click fit 100% actual size pan drag middle-drag space open a file drag and drop context menu right-click right-click menu open file location copy color copy image copy file path export move to recycle bin trash delete toggle bottom bar copy pixel position coordinates ctrl scroll adjust value alt-click pick color eyedropper brush text"
   },
   {
     "title": "Supported formats",

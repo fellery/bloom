@@ -98,6 +98,7 @@ pub enum EditMsg {
     NudgeCrop(f32, f32),
     AddTextAt(f32, f32),
     ResetModifier(usize),
+    PickColor(usize, f32, f32),
     Undo,
     Redo,
 }
@@ -573,6 +574,18 @@ fn update_inner(
                 crop.height = h;
             }
             program.mark_dirty();
+        }
+        EditMsg::PickColor(i, x, y) => {
+            let Some([r, g, b, _]) = program.color_at(glam::vec2(x, y)) else {
+                return Task::none();
+            };
+            let rgb = [r, g, b].map(|c| c as f32 / 255.0);
+            let param = match program.modifiers.get(i).map(|m| &m.kind) {
+                Some(ModifierKind::Drawing(_)) => ModifierParam::DrawingColor(rgb),
+                Some(ModifierKind::Text(_)) => ModifierParam::TextColor(rgb),
+                _ => return Task::none(),
+            };
+            return update_inner(state, program, timed, EditMsg::Update(i, param));
         }
         EditMsg::Undo | EditMsg::Redo => {}
     }
@@ -1287,6 +1300,66 @@ mod undo_tests {
         run(&mut st, &mut p, [EditMsg::Redo]);
         assert_eq!(exposure(&p), Some(0.0), "a new edit drops what was undone");
         assert!(!p.modifiers[0].enabled);
+    }
+
+    #[test]
+    fn alt_click_picks_the_shown_color_into_the_brush_and_the_text() {
+        use crate::modifiers::kinds::Exposure;
+        let mut p = ViewProgram::default();
+        p.set_fit_enlarges(true);
+        let px: Vec<u8> = [40u8, 160, 90, 255].repeat(400 * 300);
+        p.set_image(ImageData::new(px, 400, 300));
+        p.set_bounds(Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 800.0,
+            height: 600.0,
+        });
+        p.fit();
+        for kind in [
+            ModifierKind::Drawing(Drawing::default()),
+            ModifierKind::Text(Text::default()),
+        ] {
+            p.modifiers_mut().push(Modifier::new(kind));
+        }
+        let color = |p: &ViewProgram, i: usize| match &p.modifiers[i].kind {
+            ModifierKind::Drawing(d) => d.color,
+            ModifierKind::Text(t) => [t.r, t.g, t.b],
+            _ => unreachable!(),
+        };
+        let mut st = EditState::default();
+        let before = color(&p, 0);
+        run(&mut st, &mut p, [EditMsg::PickColor(0, 400.0, 300.0)]);
+        let want = [40.0, 160.0, 90.0].map(|c: f32| c / 255.0);
+        assert_eq!(
+            color(&p, 0),
+            want,
+            "the brush did not take the color under the cursor"
+        );
+        run(&mut st, &mut p, [EditMsg::PickColor(1, 400.0, 300.0)]);
+        assert_eq!(color(&p, 1), want);
+
+        run(&mut st, &mut p, [EditMsg::Undo, EditMsg::Undo]);
+        assert_eq!(color(&p, 0), before, "a pick should undo like any edit");
+
+        let edited = stack_hash(&p.modifiers);
+        run(&mut st, &mut p, [EditMsg::PickColor(0, -5.0, -5.0)]);
+        assert_eq!(
+            stack_hash(&p.modifiers),
+            edited,
+            "a pick off the image changed the color"
+        );
+
+        p.modifiers_mut().insert(
+            0,
+            Modifier::new(ModifierKind::Exposure(Exposure { exposure: -2.0 })),
+        );
+        run(&mut st, &mut p, [EditMsg::PickColor(1, 400.0, 300.0)]);
+        let picked = color(&p, 1);
+        assert!(
+            picked[1] < want[1] * 0.5,
+            "the pick read the file, not the edited picture on screen: {picked:?}"
+        );
     }
 
     #[test]

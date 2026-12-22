@@ -11,6 +11,9 @@
 //! the text's size under a 50% resize, and ignoring the view's quarter turns
 //! left the box upright while the glyphs were drawn on their side.
 //!
+//! Alt-click picks the color under the cursor into the selected box, the same
+//! way it does for the brush, and does nothing when no box is selected.
+//!
 //! Editing state (caret, selection, composition) lives here rather than in the
 //! modifier, so the modifier stores only the finished text and its styling.
 
@@ -91,6 +94,7 @@ struct State {
     selection: Option<usize>,
     pending: Option<String>,
     shift: bool,
+    alt: bool,
     typing: bool,
     nav: NavState,
 }
@@ -848,6 +852,9 @@ impl Widget<Message, Theme, Renderer> for TextOverlay {
         let Some(local) = cursor.position_in(layout.bounds()).map(|p| vec2(p.x, p.y)) else {
             return mouse::Interaction::None;
         };
+        if state.alt && self.active {
+            return mouse::Interaction::Crosshair;
+        }
         match self.hit(local) {
             Some(Grab::Move) => mouse::Interaction::Grab,
             Some(Grab::Text) => mouse::Interaction::Text,
@@ -909,6 +916,7 @@ impl TextOverlay {
 
         if let Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) = event {
             state.shift = modifiers.shift();
+            state.alt = modifiers.alt();
             return;
         }
 
@@ -952,6 +960,13 @@ impl TextOverlay {
                     state.typing = false;
                     return;
                 };
+                if state.alt {
+                    if self.active {
+                        shell.publish(EditMsg::PickColor(self.idx, local.x, local.y).into());
+                    }
+                    shell.capture_event();
+                    return;
+                }
                 let Some(grab) = self.hit(local) else {
                     state.typing = false;
                     if let Some(other_idx) = self.other_hit(local) {
@@ -1333,6 +1348,45 @@ mod tests {
         let captured = shell.is_event_captured();
         drop(shell);
         (captured, messages)
+    }
+
+    #[test]
+    fn alt_click_picks_a_color_for_the_active_box_only() {
+        let p = program(vec![], 0);
+        let at = p.image_uv_to_screen(vec2(0.2, 0.2)).unwrap();
+        let alt = |o: &mut TextOverlay, tree: &mut Tree| {
+            let node = layout::Node::new(Size::new(800.0, 600.0));
+            let mut messages = Vec::new();
+            let mut shell = Shell::new(&mut messages);
+            o.on_event(
+                tree,
+                &Event::Keyboard(keyboard::Event::ModifiersChanged(keyboard::Modifiers::ALT)),
+                Layout::new(&node),
+                mouse::Cursor::Unavailable,
+                &mut iced::advanced::clipboard::Null,
+                &mut shell,
+            );
+        };
+        let (mut o, mut tree) = typing_in("abc");
+        alt(&mut o, &mut tree);
+        let msgs = click(&mut o, &mut tree, at);
+        assert!(
+            matches!(msgs.as_slice(), [Message::Edit(EditMsg::PickColor(0, ..))]),
+            "{msgs:?}"
+        );
+
+        let mut none = TextOverlay::new(p, None, vec![]);
+        let mut tree = Tree {
+            tag: tree::Tag::of::<State>(),
+            state: tree::State::new(State::default()),
+            children: vec![],
+        };
+        alt(&mut none, &mut tree);
+        let msgs = click(&mut none, &mut tree, at);
+        assert!(
+            msgs.is_empty(),
+            "with no box to color, Alt-click did {msgs:?}"
+        );
     }
 
     #[test]
