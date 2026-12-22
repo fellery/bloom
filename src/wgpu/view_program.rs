@@ -55,6 +55,11 @@
 //! interpolates between pixels already present and moves the distribution
 //! little, while costing a full resample per slider tick; a downscale averages
 //! neighbors and measurably narrows the distribution, so it is kept.
+//!
+//! The stack outlives the image it was built on. When the next one arrives,
+//! each crop is rescaled by the share of its stage it covered, so the same
+//! framing lands on a photo of another size; a locked ratio is then re-fitted,
+//! since equal shares of a differently shaped image are a different shape.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -271,7 +276,18 @@ impl ViewProgram {
         Arc::make_mut(&mut self.modifiers)
     }
 
-    fn reset_crop_to_image(&mut self) {
+    fn crop_fractions(&self) -> Vec<Option<[f32; 4]>> {
+        (0..self.modifiers.len())
+            .map(|i| {
+                let (x, y, w, h) = self.crop_overlay_rect(i)?;
+                let (iw, ih) = self.stage_input_size(i)?;
+                let (iw, ih) = (iw as f32, ih as f32);
+                Some([x / iw, y / ih, w / iw, h / ih])
+            })
+            .collect()
+    }
+
+    fn reframe_crops(&mut self, fractions: &[Option<[f32; 4]>]) {
         for i in 0..self.modifiers.len() {
             if self.modifiers[i].kind.as_crop().is_none() {
                 continue;
@@ -279,11 +295,25 @@ impl ViewProgram {
             let Some((w, h)) = self.stage_input_size(i) else {
                 continue;
             };
+            let (w, h) = (w as f32, h as f32);
+            let [fx, fy, fw, fh] = fractions
+                .get(i)
+                .copied()
+                .flatten()
+                .unwrap_or([0.0, 0.0, 1.0, 1.0]);
+            let x = (fx * w).round().clamp(0.0, (w - 1.0).max(0.0));
+            let y = (fy * h).round().clamp(0.0, (h - 1.0).max(0.0));
+            let mut rect = [
+                x,
+                y,
+                (fw * w).round().clamp(1.0, w - x),
+                (fh * h).round().clamp(1.0, h - y),
+            ];
+            if let Some(a) = self.crop_aspect(i) {
+                rect = crate::modifiers::kinds::fit_aspect(rect, a, w, h);
+            }
             if let Some(crop) = self.modifiers_mut()[i].kind.as_crop_mut() {
-                crop.x = 0.0;
-                crop.y = 0.0;
-                crop.width = w as f32;
-                crop.height = h as f32;
+                [crop.x, crop.y, crop.width, crop.height] = rect;
             }
         }
     }
@@ -479,6 +509,7 @@ impl ViewProgram {
     }
 
     fn set_display_image(&mut self, data: Arc<ImageData>) {
+        let framing = self.crop_fractions();
         self.image_size = vec2(data.width as f32, data.height as f32);
         self.image = Some(data);
         self.animation = None;
@@ -486,7 +517,7 @@ impl ViewProgram {
         self.panning = false;
         self.rotation = 0;
         self.uploaded_mipmap_zoom_out = self.mipmap_zoom_out;
-        self.reset_crop_to_image();
+        self.reframe_crops(&framing);
     }
 
     #[cfg(feature = "av")]
@@ -521,6 +552,7 @@ impl ViewProgram {
     pub fn set_animation(&mut self, mut anim: Animation) {
         anim.set_looping(self.loop_animations);
         let first = Arc::clone(anim.current_image());
+        let framing = self.crop_fractions();
         self.image_size = vec2(first.width as f32, first.height as f32);
         self.image = Some(first);
         self.animation = Some(anim);
@@ -528,7 +560,7 @@ impl ViewProgram {
         self.panning = false;
         self.rotation = 0;
         self.uploaded_mipmap_zoom_out = self.mipmap_zoom_out;
-        self.reset_crop_to_image();
+        self.reframe_crops(&framing);
     }
 
     pub fn set_cursor_pos(&mut self, pos: Option<Vec2>) {
@@ -3204,6 +3236,46 @@ mod document_size_tests {
             t + Duration::from_millis(1000),
             at(30.0)
         ));
+    }
+
+    #[test]
+    fn the_next_image_keeps_the_same_framing() {
+        let mut p = program(
+            vec![Modifier::new(ModifierKind::Crop(Crop {
+                x: 100.0,
+                y: 50.0,
+                width: 200.0,
+                height: 150.0,
+            }))],
+            400,
+            300,
+        );
+        p.set_image(ImageData::new(vec![0u8; 800 * 600 * 4], 800, 600));
+        assert_eq!(p.crop_overlay_rect(0), Some((200.0, 100.0, 400.0, 300.0)));
+        p.set_image(ImageData::new(vec![0u8; 100 * 200 * 4], 100, 200));
+        assert_eq!(
+            p.crop_overlay_rect(0),
+            Some((25.0, 33.0, 50.0, 100.0)),
+            "a differently shaped image takes the same fractions of each side"
+        );
+    }
+
+    #[test]
+    fn a_locked_crop_ratio_survives_a_differently_shaped_image() {
+        let mut p = program(
+            vec![Modifier::new(ModifierKind::Crop(Crop {
+                x: 50.0,
+                y: 0.0,
+                width: 300.0,
+                height: 300.0,
+            }))],
+            400,
+            300,
+        );
+        p.crop_ratio = crate::modifiers::kinds::CropRatio::Square;
+        p.set_image(ImageData::new(vec![0u8; 300 * 400 * 4], 300, 400));
+        let (_, _, w, h) = p.crop_overlay_rect(0).unwrap();
+        assert_eq!(w, h, "a 1:1 crop came out {w}x{h} on a portrait image");
     }
 
     #[test]
