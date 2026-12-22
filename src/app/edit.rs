@@ -29,6 +29,12 @@
 //! set to place the handle precisely. Opening and closing the tool is the
 //! reverse: the view switches extents while the document keeps its size, so
 //! SelectTool refits explicitly.
+//!
+//! Opening the crop tool on an image with no crop adds one covering the whole
+//! frame, so the overlay has something to drag. If the tool closes with that
+//! crop still covering the whole frame, it is removed: it does nothing, and as
+//! a fixed pixel size it would cut the image back if an earlier resize later
+//! grew it.
 
 use iced::Task;
 
@@ -72,6 +78,7 @@ pub struct EditState {
     pub active: Option<usize>,
     pub dragging: Option<usize>,
     pub drag_hover: Option<usize>,
+    pub tool_crop: Option<usize>,
 }
 
 impl Default for EditState {
@@ -81,6 +88,7 @@ impl Default for EditState {
             active: None,
             dragging: None,
             drag_hover: None,
+            tool_crop: None,
         }
     }
 }
@@ -93,11 +101,39 @@ pub fn update(
 ) -> Task<Message> {
     let shown_before = program.effective_display_size();
     let task = update_inner(state, program, timed, msg);
+    drop_untouched_tool_crop(state, program);
     program.selected_modifier = state.active;
     if program.effective_display_size() != shown_before {
         program.fit();
     }
     task
+}
+
+fn drop_untouched_tool_crop(state: &mut EditState, program: &mut ViewProgram) {
+    if state.selected_tool == Tool::Crop {
+        return;
+    }
+    let Some(i) = state.tool_crop.take() else {
+        return;
+    };
+    let full = program
+        .stage_input_size(i)
+        .map(|(w, h)| (w as f32, h as f32));
+    let untouched = program
+        .modifiers
+        .get(i)
+        .and_then(|m| m.kind.as_crop())
+        .zip(full)
+        .is_some_and(|(c, (w, h))| c.x == 0.0 && c.y == 0.0 && c.width == w && c.height == h);
+    if untouched {
+        program.modifiers_mut().remove(i);
+        program.mark_dirty();
+        state.active = match state.active {
+            Some(a) if a == i => None,
+            Some(a) if a > i => Some(a - 1),
+            other => other,
+        };
+    }
 }
 
 fn update_inner(
@@ -136,6 +172,7 @@ fn update_inner(
                             height: ih,
                         })));
                     state.active = Some(idx);
+                    state.tool_crop = Some(idx);
                     program.mark_dirty();
                 }
                 program.fit();
@@ -489,6 +526,39 @@ mod fit_on_resize_tests {
             ImageSpec::new(100, 80),
             "the second crop takes 100x80 of the 400x300 the first produced"
         );
+    }
+
+    #[test]
+    fn closing_the_crop_tool_untouched_leaves_no_crop_behind() {
+        let crops = |p: &ViewProgram| {
+            p.modifiers
+                .iter()
+                .filter(|m| m.kind.as_crop().is_some())
+                .count()
+        };
+        let mut p = program_with_resize();
+        p.modifiers_mut().clear();
+        let mut st = EditState::default();
+
+        let _ = update(&mut st, &mut p, false, EditMsg::SelectTool(Tool::Crop));
+        assert_eq!(crops(&p), 1, "the tool needs a crop to show");
+        let _ = update(&mut st, &mut p, false, EditMsg::SelectTool(Tool::Select));
+        assert_eq!(
+            crops(&p),
+            0,
+            "opening and closing the crop tool left a full-frame crop in the stack"
+        );
+        assert_eq!(st.active, None);
+
+        let _ = update(&mut st, &mut p, false, EditMsg::SelectTool(Tool::Crop));
+        let _ = update(
+            &mut st,
+            &mut p,
+            false,
+            EditMsg::SetCropRect(0, 10.0, 10.0, 100.0, 80.0),
+        );
+        let _ = update(&mut st, &mut p, false, EditMsg::SelectTool(Tool::Draw));
+        assert_eq!(crops(&p), 1, "a crop the user dragged was thrown away");
     }
 
     #[test]
