@@ -1,7 +1,8 @@
 //! The freehand brush overlay, drawn over the viewport.
 //!
-//! Points are recorded in normalized image coordinates, so a stroke stays put
-//! across pan and zoom. The brush cursor is sized by converting the brush width
+//! Points are recorded as uv of the drawing stage's input, which is the space
+//! its layer is built in, so a stroke stays put across pan and zoom and lands
+//! where it was drawn even when a crop or resize follows the drawing. The brush cursor is sized by converting the brush width
 //! through the same transform, rather than by scaling a screen radius.
 //!
 //! Points closer together than MIN_POINT_DIST are dropped. The stroke stays
@@ -62,12 +63,14 @@ impl DrawOverlay {
     }
 
     fn brush_screen_radius(&self, uv: Vec2) -> Option<f32> {
-        let (img_w, _) = self.program.image_size()?;
-        let a = self.program.image_uv_to_screen(uv)?;
-        let b = self
+        let len = self
             .program
-            .image_uv_to_screen(uv + vec2(self.brush_size / img_w as f32, 0.0))?;
-        Some(((b - a).length() * 0.5).max(1.0))
+            .stage_length_on_screen(self.modifier_idx, uv, self.brush_size)?;
+        Some((len * 0.5).max(1.0))
+    }
+
+    fn stroke_point(&self, screen: Vec2) -> Option<Vec2> {
+        self.program.screen_to_stage_uv(self.modifier_idx, screen)
     }
 }
 
@@ -125,12 +128,15 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
         match mouse_event {
             mouse::Event::ButtonPressed(mouse::Button::Left) => {
                 let Some(local) = local else { return };
-                let Some(uv) = self.program.screen_to_image_uv(local) else {
+                let Some(doc_uv) = self.program.screen_to_image_uv(local) else {
                     return;
                 };
-                if !(0.0..=1.0).contains(&uv.x) || !(0.0..=1.0).contains(&uv.y) {
+                if !(0.0..=1.0).contains(&doc_uv.x) || !(0.0..=1.0).contains(&doc_uv.y) {
                     return;
                 }
+                let Some(uv) = self.stroke_point(local) else {
+                    return;
+                };
                 state.drawing = true;
                 state.last_screen = local;
                 shell.publish(
@@ -147,7 +153,7 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
                 let Some(local) = local else { return };
                 if state.drawing {
                     if (local - state.last_screen).length() >= MIN_POINT_DIST
-                        && let Some(uv) = self.program.screen_to_image_uv(local)
+                        && let Some(uv) = self.stroke_point(local)
                     {
                         state.last_screen = local;
                         shell.publish(
@@ -204,7 +210,7 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
         let Some(pos) = cursor.position_in(bounds) else {
             return;
         };
-        let Some(uv) = self.program.screen_to_image_uv(vec2(pos.x, pos.y)) else {
+        let Some(uv) = self.stroke_point(vec2(pos.x, pos.y)) else {
             return;
         };
         let Some(radius) = self.brush_screen_radius(uv) else {

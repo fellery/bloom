@@ -76,7 +76,7 @@ use crate::{
         Modifier, cpu,
         drawing_raster::{DrawingLayerCache, LayerView},
         kinds::{Resize, ResizeMode},
-        plan::{ImageSpec, chain_output_spec, plan_modifiers, stage_inputs},
+        plan::{ImageSpec, chain_output_spec, plan_modifiers, stage_inputs, stage_to_source},
         text_raster::TextRaster,
         tool_target,
     },
@@ -678,6 +678,38 @@ impl ViewProgram {
             (screen_ndc.x + 1.0) * 0.5 * viewport.x,
             (1.0 - screen_ndc.y) * 0.5 * viewport.y,
         ))
+    }
+
+    fn stage_to_source_px(&self, idx: usize) -> Option<(Vec2, Vec2, Vec2)> {
+        let (w, h) = self.stage_input_size(idx)?;
+        let src = ImageSpec::new(self.image_size.x as u32, self.image_size.y as u32);
+        let prefix = &self.modifiers[..idx.min(self.modifiers.len())];
+        let ((sx, sy), (ox, oy)) = stage_to_source(src, prefix);
+        Some((vec2(w as f32, h as f32), vec2(sx, sy), vec2(ox, oy)))
+    }
+
+    pub fn screen_to_stage_uv(&self, idx: usize, screen_pos: Vec2) -> Option<Vec2> {
+        let (stage, scale, origin) = self.stage_to_source_px(idx)?;
+        let src = self.screen_to_image_coords(screen_pos)?;
+        Some((src - origin) / scale / stage)
+    }
+
+    pub fn stage_uv_to_screen(&self, idx: usize, uv: Vec2) -> Option<Vec2> {
+        let (stage, scale, origin) = self.stage_to_source_px(idx)?;
+        let src = origin + uv * stage * scale;
+        let (doc_scale, doc_origin) = self.doc_to_source();
+        let doc = self.effective_display_size();
+        if doc.x <= 0.0 || doc.y <= 0.0 {
+            return None;
+        }
+        self.image_uv_to_screen((src - doc_origin) / doc_scale / doc)
+    }
+
+    pub fn stage_length_on_screen(&self, idx: usize, uv: Vec2, len: f32) -> Option<f32> {
+        let (w, _) = self.stage_input_size(idx)?;
+        let a = self.stage_uv_to_screen(idx, uv)?;
+        let b = self.stage_uv_to_screen(idx, uv + vec2(len / w as f32, 0.0))?;
+        Some((b - a).length())
     }
 
     fn screen_to_image_coords(&self, screen_pos: Vec2) -> Option<Vec2> {
@@ -3218,6 +3250,111 @@ mod raster_cache_tests {
                 "crop {w}x{h}: the eyedropper and histogram see different text or \
                  drawing layers than export renders, so the view cache was built \
                  for another stage size"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod stage_uv_tests {
+    use super::*;
+    use crate::modifiers::ModifierKind;
+    use crate::modifiers::kinds::{Crop, Drawing, Resize, ResizeFilter, ResizeMode};
+
+    fn drawing() -> Modifier {
+        Modifier::new(ModifierKind::Drawing(Drawing::default()))
+    }
+
+    fn right_half() -> Modifier {
+        Modifier::new(ModifierKind::Crop(Crop {
+            x: 200.0,
+            y: 0.0,
+            width: 200.0,
+            height: 300.0,
+        }))
+    }
+
+    fn half() -> Modifier {
+        Modifier::new(ModifierKind::Resize(Resize {
+            mode: ResizeMode::Percent,
+            width: 50.0,
+            height: 50.0,
+            filter: ResizeFilter::Bilinear,
+            lock_aspect: true,
+        }))
+    }
+
+    fn program(stack: Vec<Modifier>) -> ViewProgram {
+        let mut p = ViewProgram::default();
+        p.set_image(ImageData::new(vec![0u8; 400 * 300 * 4], 400, 300));
+        p.modifiers_mut().extend(stack);
+        p.set_bounds(Rectangle::new(
+            iced::Point::ORIGIN,
+            iced::Size::new(800.0, 600.0),
+        ));
+        p.fit();
+        p
+    }
+
+    fn screen_center(p: &ViewProgram) -> Vec2 {
+        p.image_uv_to_screen(vec2(0.5, 0.5)).expect("on screen")
+    }
+
+    #[test]
+    fn a_click_lands_where_the_drawing_stage_will_paint_it() {
+        let cases = [
+            (
+                "drawing then crop",
+                vec![drawing(), right_half()],
+                0,
+                vec2(0.75, 0.5),
+            ),
+            (
+                "drawing then resize",
+                vec![drawing(), half()],
+                0,
+                vec2(0.5, 0.5),
+            ),
+            (
+                "crop then drawing",
+                vec![right_half(), drawing()],
+                1,
+                vec2(0.5, 0.5),
+            ),
+        ];
+        for (label, stack, idx, want) in cases {
+            let p = program(stack);
+            let center = screen_center(&p);
+            let uv = p.screen_to_stage_uv(idx, center).expect("on the image");
+            assert!(
+                (uv - want).abs().max_element() < 1e-3,
+                "{label}: the visible center is stage uv {want:?}, but the stroke \
+                 is stored at {uv:?}"
+            );
+            let back = p.stage_uv_to_screen(idx, uv).expect("on screen");
+            assert!(
+                (back - center).abs().max_element() < 0.5,
+                "{label}: stage uv {uv:?} maps back to {back:?}, not the click at {center:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_brush_ring_matches_the_dab_it_paints() {
+        for (label, stack, idx, doc_per_stage) in [
+            ("drawing then crop", vec![drawing(), right_half()], 0, 1.0),
+            ("crop then drawing", vec![right_half(), drawing()], 1, 1.0),
+            ("drawing then resize", vec![drawing(), half()], 0, 0.5),
+        ] {
+            let p = program(stack);
+            let uv = p
+                .screen_to_stage_uv(idx, screen_center(&p))
+                .expect("on the image");
+            let ring = p.stage_length_on_screen(idx, uv, 40.0).expect("on screen");
+            let want = 40.0 * doc_per_stage * p.scale();
+            assert!(
+                (ring - want).abs() < 0.5,
+                "{label}: a 40px brush covers {want} screen px but its ring spans {ring}"
             );
         }
     }
