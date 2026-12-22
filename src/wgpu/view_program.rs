@@ -460,13 +460,11 @@ impl ViewProgram {
     }
 
     pub fn set_cursor_pos(&mut self, pos: Option<Vec2>) {
+        let on_image = |p: Vec2| p.cmpge(Vec2::ZERO).all() && p.cmplt(self.image_size).all();
         if !self.panning
-            && let Some(new_pos) = pos.and_then(|p| {
-                Some(
-                    self.screen_to_image_coords(p)?
-                        .clamp(Vec2::ZERO, self.image_size - Vec2::ONE),
-                )
-            })
+            && let Some(new_pos) = pos
+                .and_then(|p| self.screen_to_image_coords(p))
+                .filter(|p| on_image(*p))
         {
             self.cursor_image_pos = Some(new_pos);
         }
@@ -2442,6 +2440,33 @@ mod eyedropper_resize_tests {
             filter: ResizeFilter::Bilinear,
             lock_aspect: true,
         }))
+    }
+
+    #[test]
+    fn off_the_image_the_readout_keeps_the_last_pixel_hovered() {
+        let (w, h) = (64u32, 48u32);
+        let mut program = program_with(vec![], w, h);
+        program.set_bounds(Rectangle::new(
+            iced::Point::ORIGIN,
+            iced::Size::new(640.0, 960.0),
+        ));
+        program.fit();
+        let screen = |program: &ViewProgram, px: f32, py: f32| {
+            program
+                .image_uv_to_screen(vec2(px, py) / vec2(w as f32, h as f32))
+                .expect("on screen")
+        };
+
+        program.set_cursor_pos(Some(screen(&program, 20.5, 30.5)));
+        assert_eq!(program.cursor_info().map(|i| (i.0, i.1)), Some((20, 30)));
+
+        program.set_cursor_pos(Some(screen(&program, 20.5, -10.0)));
+        assert_eq!(
+            program.cursor_info().map(|i| (i.0, i.1)),
+            Some((20, 30)),
+            "above the image the readout jumped to an edge pixel the cursor is \
+             not on"
+        );
     }
 
     #[test]
