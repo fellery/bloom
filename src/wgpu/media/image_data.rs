@@ -11,6 +11,10 @@
 //! when selecting a different image, so it never lowers the peak for the image
 //! being viewed.
 //!
+//! Camera orientation is applied at load: the image crate's decode() and
+//! rawler's develop both return sensor-oriented pixels, so a portrait photo
+//! showed on its side. JPEG XL and HEIF decoders already apply it themselves.
+//!
 //! FITS is read for its first image HDU, not its primary, because a
 //! tile-compressed file (.fits.fz) keeps the image in an extension behind an
 //! empty primary. Values are physical (BSCALE and BZERO applied) and BLANK
@@ -130,7 +134,12 @@ impl ImageData {
     pub fn load(path: &Path) -> Result<Self, ImageError> {
         let mut reader = ImageReader::open(path)?.with_guessed_format()?;
         reader.no_limits();
-        let dyn_img = reader.decode()?;
+        let mut decoder = reader.into_decoder()?;
+        let orientation = decoder
+            .orientation()
+            .unwrap_or(image::metadata::Orientation::NoTransforms);
+        let mut dyn_img = image::DynamicImage::from_decoder(decoder)?;
+        dyn_img.apply_orientation(orientation);
         let bit_depth = match dyn_img.color() {
             ColorType::L16 | ColorType::La16 | ColorType::Rgb16 | ColorType::Rgba16 => 16,
             ColorType::Rgb32F | ColorType::Rgba32F => 32,
@@ -613,10 +622,13 @@ impl ImageData {
         let intermediate = RawDevelop::default()
             .develop_intermediate(&raw)
             .map_err(|e| ImageError::IoError(Error::other(e)))?;
-        let img = intermediate
+        let mut img = intermediate
             .to_dynamic_image()
-            .ok_or_else(|| ImageError::IoError(Error::other("failed to convert RAW to image")))?
-            .into_rgba8();
+            .ok_or_else(|| ImageError::IoError(Error::other("failed to convert RAW to image")))?;
+        if let Some(o) = raw_orientation(raw.orientation) {
+            img.apply_orientation(o);
+        }
+        let img = img.into_rgba8();
         let (width, height) = img.dimensions();
         let mut data = Self::new(img.into_raw(), width, height);
         data.bit_depth = 16;
@@ -904,6 +916,21 @@ impl ImageData {
     }
 }
 
+fn raw_orientation(o: rawler::decoders::Orientation) -> Option<image::metadata::Orientation> {
+    use rawler::decoders::Orientation as R;
+    let exif = match o {
+        R::Normal | R::Unknown => return None,
+        R::HorizontalFlip => 2,
+        R::Rotate180 => 3,
+        R::VerticalFlip => 4,
+        R::Transpose => 5,
+        R::Rotate90 => 6,
+        R::Transverse => 7,
+        R::Rotate270 => 8,
+    };
+    image::metadata::Orientation::from_exif(exif)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1057,5 +1084,61 @@ mod tests {
             panic!("a .fits.fz file did not load as an image");
         };
         assert_eq!((img.width, img.height), (2, 1));
+    }
+
+    fn jpeg_with_orientation(orientation: u16) -> Vec<u8> {
+        let mut rgb = Vec::new();
+        for _ in 0..16 {
+            for x in 0..32 {
+                rgb.extend_from_slice(if x < 16 { &[255, 0, 0] } else { &[0, 0, 255] });
+            }
+        }
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95)
+            .encode(&rgb, 32, 16, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let mut tiff = Vec::new();
+        tiff.extend_from_slice(b"II*\0");
+        tiff.extend_from_slice(&8u32.to_le_bytes());
+        tiff.extend_from_slice(&1u16.to_le_bytes());
+        tiff.extend_from_slice(&0x0112u16.to_le_bytes());
+        tiff.extend_from_slice(&3u16.to_le_bytes());
+        tiff.extend_from_slice(&1u32.to_le_bytes());
+        tiff.extend_from_slice(&orientation.to_le_bytes());
+        tiff.extend_from_slice(&[0, 0]);
+        tiff.extend_from_slice(&0u32.to_le_bytes());
+        let mut app1 = b"Exif\0\0".to_vec();
+        app1.extend_from_slice(&tiff);
+        let mut out = jpeg[..2].to_vec();
+        out.extend_from_slice(&[0xFF, 0xE1]);
+        out.extend_from_slice(&((app1.len() + 2) as u16).to_be_bytes());
+        out.extend_from_slice(&app1);
+        out.extend_from_slice(&jpeg[2..]);
+        out
+    }
+
+    #[test]
+    fn a_photo_is_turned_upright_by_its_exif_orientation() {
+        let path = std::env::temp_dir().join("bloom_exif_orientation_6.jpg");
+        std::fs::write(&path, jpeg_with_orientation(6)).unwrap();
+        let img = ImageData::load(&path).expect("load");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            (img.width, img.height),
+            (16, 32),
+            "orientation 6 means the camera was turned a quarter turn; the 32x16 \
+             sensor image must be shown 16x32"
+        );
+        let px = img.pixels_snapshot();
+        let at = |x: u32, y: u32| {
+            let o = ((y * img.width + x) * 4) as usize;
+            [px[o], px[o + 1], px[o + 2]]
+        };
+        let (top, bottom) = (at(8, 4), at(8, 27));
+        assert!(
+            top[0] > 200 && top[2] < 60 && bottom[2] > 200 && bottom[0] < 60,
+            "turning clockwise puts the red left half on top, got top {top:?} \
+             bottom {bottom:?}"
+        );
     }
 }
