@@ -40,14 +40,27 @@
 //! removes or disables the last one, the tool falls back to Select rather than
 //! staying selected with nothing to draw into.
 //!
+//! Undo and Redo restore a whole stack (see history.rs). Only messages that
+//! edit the stack are recorded; selecting a tool, expanding a card or picking
+//! the active one are not edits, and undoing them would feel like a no-op. A
+//! tool's own scaffolding, like the full-frame crop the crop tool adds, is not
+//! recorded either, so the first undo takes back the user's first change. A
+//! restored stack can leave a tool with nothing to work on, so the same
+//! fallbacks as after a removal run after it.
+//!
 //! CancelCrop is Escape in the crop tool: it puts back the rect the crop had
 //! when the tool opened and closes the tool. A crop the tool added goes back to
 //! the whole frame, so closing then removes it like any untouched one.
 
+use std::{sync::Arc, time::Instant};
+
 use iced::Task;
 
 use crate::{
-    app::Message,
+    app::{
+        Message,
+        history::{Coalesce, History, stack_hash},
+    },
     components::notifications::Notification,
     modifiers::{
         Modifier, ModifierKind, ModifierParam, ModifierType,
@@ -85,6 +98,8 @@ pub enum EditMsg {
     NudgeCrop(f32, f32),
     AddTextAt(f32, f32),
     ResetModifier(usize),
+    Undo,
+    Redo,
 }
 
 pub struct EditState {
@@ -94,6 +109,7 @@ pub struct EditState {
     pub drag_hover: Option<usize>,
     pub tool_crop: Option<usize>,
     pub crop_before: Option<(usize, Crop)>,
+    pub history: History,
 }
 
 impl Default for EditState {
@@ -105,7 +121,56 @@ impl Default for EditState {
             drag_hover: None,
             tool_crop: None,
             crop_before: None,
+            history: History::default(),
         }
+    }
+}
+
+fn records(msg: &EditMsg) -> bool {
+    !matches!(
+        msg,
+        EditMsg::SelectTool(_)
+            | EditMsg::ToggleExpanded(_)
+            | EditMsg::SetActive(_)
+            | EditMsg::ClearActive
+            | EditMsg::DragStart(_)
+            | EditMsg::DragHover(_)
+            | EditMsg::Undo
+            | EditMsg::Redo
+    )
+}
+
+fn coalesce_key(msg: &EditMsg) -> Option<Coalesce> {
+    match msg {
+        EditMsg::Update(i, ModifierParam::DrawingStrokeStart(_)) => Some(Coalesce::StrokeStart(*i)),
+        EditMsg::Update(i, ModifierParam::DrawingStrokeExtend(_)) => Some(Coalesce::Stroke(*i)),
+        EditMsg::Update(i, ModifierParam::TextX(_) | ModifierParam::TextY(_)) => {
+            Some(Coalesce::TextMove(*i))
+        }
+        EditMsg::Update(_, ModifierParam::DrawingUndoStroke | ModifierParam::DrawingClear) => None,
+        EditMsg::Update(i, p) => Some(Coalesce::Param(*i, std::mem::discriminant(p))),
+        EditMsg::SetCropRect(i, ..) => Some(Coalesce::CropRect(*i)),
+        EditMsg::NudgeCrop(..) => Some(Coalesce::Nudge),
+        _ => None,
+    }
+}
+
+fn restore(state: &mut EditState, program: &mut ViewProgram, stack: Arc<Vec<Modifier>>) {
+    program.modifiers = stack;
+    program.mark_dirty();
+    let len = program.modifiers.len();
+    let is_crop = |i: usize| {
+        program
+            .modifiers
+            .get(i)
+            .is_some_and(|m| m.kind.as_crop().is_some())
+    };
+    state.active = state.active.filter(|&i| i < len);
+    state.tool_crop = state.tool_crop.filter(|&i| is_crop(i));
+    state.crop_before = state.crop_before.take().filter(|(i, _)| is_crop(*i));
+    if state.selected_tool == Tool::Crop && !(0..len).any(is_crop) {
+        state.crop_before = None;
+        let _ = update_inner(state, program, false, EditMsg::SelectTool(Tool::Select));
     }
 }
 
@@ -116,7 +181,31 @@ pub fn update(
     msg: EditMsg,
 ) -> Task<Message> {
     let shown_before = program.effective_display_size();
-    let task = update_inner(state, program, timed, msg);
+    let task = match msg {
+        EditMsg::Undo => {
+            if let Some(prev) = state.history.undo(program.modifiers.clone()) {
+                restore(state, program, prev);
+            }
+            Task::none()
+        }
+        EditMsg::Redo => {
+            if let Some(next) = state.history.redo(program.modifiers.clone()) {
+                restore(state, program, next);
+            }
+            Task::none()
+        }
+        msg => {
+            let record = records(&msg);
+            let key = coalesce_key(&msg);
+            let before = program.modifiers.clone();
+            let before_hash = record.then(|| stack_hash(&before));
+            let task = update_inner(state, program, timed, msg);
+            if before_hash.is_some_and(|h| h != stack_hash(&program.modifiers)) {
+                state.history.record(before, key, Instant::now());
+            }
+            task
+        }
+    };
     drop_untouched_tool_crop(state, program);
     leave_a_tool_with_no_layer(state, program);
     program.selected_modifier = state.active;
@@ -482,6 +571,7 @@ fn update_inner(
             }
             program.mark_dirty();
         }
+        EditMsg::Undo | EditMsg::Redo => {}
     }
     Task::none()
 }
@@ -1129,5 +1219,168 @@ mod tool_target_tests {
         program.modifiers_mut()[0].enabled = false;
         assert_eq!(select(&mut program, None, Tool::Text), Some(1));
         assert_eq!(program.modifiers.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod undo_tests {
+    use super::*;
+    use crate::wgpu::media::image_data::ImageData;
+    use iced::Rectangle;
+
+    fn program() -> ViewProgram {
+        let mut p = ViewProgram::default();
+        p.set_fit_enlarges(true);
+        p.set_image(ImageData::new(vec![255u8; 400 * 300 * 4], 400, 300));
+        p.set_bounds(Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 800.0,
+            height: 600.0,
+        });
+        p.fit();
+        p
+    }
+
+    fn run(st: &mut EditState, p: &mut ViewProgram, msgs: impl IntoIterator<Item = EditMsg>) {
+        for msg in msgs {
+            let _ = update(st, p, false, msg);
+        }
+    }
+
+    fn exposure(p: &ViewProgram) -> Option<f32> {
+        p.modifiers.first().and_then(|m| match &m.kind {
+            ModifierKind::Exposure(e) => Some(e.exposure),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_slider_drag_undoes_in_one_step_and_redo_puts_it_back() {
+        let (mut st, mut p) = (EditState::default(), program());
+        run(&mut st, &mut p, [EditMsg::Add(ModifierType::Exposure)]);
+        run(
+            &mut st,
+            &mut p,
+            [0.1, 0.2, 0.3, 0.4].map(|v| EditMsg::Update(0, ModifierParam::Exposure(v))),
+        );
+        assert_eq!(exposure(&p), Some(0.4));
+
+        run(&mut st, &mut p, [EditMsg::Undo]);
+        assert_eq!(
+            exposure(&p),
+            Some(0.0),
+            "one undo should take back the whole drag"
+        );
+        run(&mut st, &mut p, [EditMsg::Undo]);
+        assert!(p.modifiers.is_empty(), "the second undo takes back the add");
+        run(&mut st, &mut p, [EditMsg::Undo]);
+        assert!(p.modifiers.is_empty());
+
+        run(&mut st, &mut p, [EditMsg::Redo, EditMsg::Redo]);
+        assert_eq!(exposure(&p), Some(0.4));
+
+        run(&mut st, &mut p, [EditMsg::Undo, EditMsg::ToggleEnabled(0)]);
+        run(&mut st, &mut p, [EditMsg::Redo]);
+        assert_eq!(exposure(&p), Some(0.0), "a new edit drops what was undone");
+        assert!(!p.modifiers[0].enabled);
+    }
+
+    #[test]
+    fn each_stroke_undoes_on_its_own() {
+        let (mut st, mut p) = (EditState::default(), program());
+        run(&mut st, &mut p, [EditMsg::SelectTool(Tool::Draw)]);
+        let strokes = |p: &ViewProgram| match &p.modifiers[0].kind {
+            ModifierKind::Drawing(d) => d.strokes.len(),
+            _ => panic!("no drawing"),
+        };
+        for start in [[0.1, 0.1], [0.5, 0.5]] {
+            run(
+                &mut st,
+                &mut p,
+                [
+                    EditMsg::Update(0, ModifierParam::DrawingStrokeStart(start)),
+                    EditMsg::Update(0, ModifierParam::DrawingStrokeExtend([0.2, 0.2])),
+                    EditMsg::Update(0, ModifierParam::DrawingStrokeExtend([0.3, 0.3])),
+                ],
+            );
+        }
+        assert_eq!(strokes(&p), 2);
+        run(&mut st, &mut p, [EditMsg::Undo]);
+        assert_eq!(
+            strokes(&p),
+            1,
+            "undo took back more or less than the last stroke"
+        );
+        run(&mut st, &mut p, [EditMsg::Undo]);
+        assert_eq!(strokes(&p), 0);
+        run(&mut st, &mut p, [EditMsg::Undo]);
+        assert_eq!(
+            p.modifiers.len(),
+            1,
+            "opening the tool is not an edit, so undo should not remove its layer"
+        );
+
+        run(
+            &mut st,
+            &mut p,
+            [[0.1, 0.1], [0.9, 0.9]]
+                .map(|at| EditMsg::Update(0, ModifierParam::DrawingStrokeStart(at))),
+        );
+        run(&mut st, &mut p, [EditMsg::Undo]);
+        assert_eq!(strokes(&p), 1, "two quick dots merged into one undo step");
+    }
+
+    #[test]
+    fn undoing_a_crop_refits_and_undoing_a_layer_leaves_its_tool() {
+        let (mut st, mut p) = (EditState::default(), program());
+        run(
+            &mut st,
+            &mut p,
+            [
+                EditMsg::Add(ModifierType::Crop),
+                EditMsg::SetCropRect(0, 0.0, 0.0, 100.0, 100.0),
+                EditMsg::SelectTool(Tool::Select),
+            ],
+        );
+        assert_eq!(p.effective_display_size(), glam::Vec2::new(100.0, 100.0));
+        let cropped = p.scale();
+        run(&mut st, &mut p, [EditMsg::Undo]);
+        assert_eq!(p.effective_display_size(), glam::Vec2::new(400.0, 300.0));
+        assert!(
+            p.scale() < cropped,
+            "the view kept the cropped fit after the crop was undone"
+        );
+
+        run(&mut st, &mut p, [EditMsg::Undo]);
+        assert!(p.modifiers.is_empty());
+        run(
+            &mut st,
+            &mut p,
+            [EditMsg::Redo, EditMsg::SelectTool(Tool::Text)],
+        );
+        let len = p.modifiers.len();
+        run(
+            &mut st,
+            &mut p,
+            [EditMsg::Update(
+                len - 1,
+                ModifierParam::TextContent("hi".into()),
+            )],
+        );
+        run(&mut st, &mut p, [EditMsg::Undo, EditMsg::Undo]);
+        assert!(
+            p.modifiers
+                .iter()
+                .all(|m| !matches!(m.kind, ModifierKind::Text(_))),
+            "{:?}",
+            p.modifiers
+        );
+        assert_eq!(
+            st.selected_tool,
+            Tool::Select,
+            "the text tool stayed open with no text"
+        );
+        assert!(st.active.is_none_or(|a| a < p.modifiers.len()));
     }
 }

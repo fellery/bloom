@@ -8,6 +8,7 @@
 //! committed version needs writing to disk.
 
 mod edit;
+mod history;
 mod transport;
 
 pub use edit::{EditMsg, EditState, Tool};
@@ -676,6 +677,7 @@ impl App {
     fn apply_media(&mut self, media: MediaData) -> Result<(), String> {
         self.histogram = None;
         self.histogram_inflight = None;
+        self.edit.history = Default::default();
         self.transport.clear_video();
         match media {
             MediaData::Image(data) => self.program.set_image(*data),
@@ -808,6 +810,8 @@ impl App {
             Some(Action::ToggleEditPanel) => Task::done(Message::ToggleEditPanel),
             Some(Action::ToggleCheckerboard) => Task::done(Message::ToggleCheckerboard),
             Some(Action::ShowOriginal) => Task::done(Message::ShowOriginal(true)),
+            Some(Action::Undo) => Task::done(EditMsg::Undo.into()),
+            Some(Action::Redo) => Task::done(EditMsg::Redo.into()),
             Some(Action::TogglePixelGrid) => Task::done(Message::TogglePixelGrid),
             Some(Action::ToggleBottomBar) => Task::done(Message::ToggleBottomBar),
             Some(Action::OpenMedia) => Task::done(Message::SelectMedia),
@@ -856,6 +860,11 @@ impl App {
         use keyboard::key::Code;
         let plus_or_ctrl = !modifiers.alt() && (modifiers.control() || modifiers.shift());
         match physical_key {
+            Physical::Code(Code::KeyZ)
+                if modifiers.control() && modifiers.shift() && !modifiers.alt() =>
+            {
+                Some(EditMsg::Redo.into())
+            }
             Physical::Code(Code::NumpadAdd) => Some(Message::ScaleUp(self.zoom_anchor())),
             Physical::Code(Code::NumpadSubtract) => Some(Message::ScaleDown(self.zoom_anchor())),
             Physical::Code(Code::Equal) if plus_or_ctrl => {

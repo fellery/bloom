@@ -920,6 +920,12 @@ impl TextOverlay {
                 shell.request_redraw();
                 return;
             }
+            if modifiers.command()
+                && let keyboard::Key::Character(c) = key
+                && matches!(c.to_lowercase().as_str(), "z" | "y")
+            {
+                return;
+            }
             state.shift = modifiers.shift();
             self.handle_keyboard(state, text.as_deref(), key, *modifiers, clipboard, shell);
             shell.capture_event();
@@ -1246,6 +1252,15 @@ mod tests {
     }
 
     fn press(overlay: &mut TextOverlay, tree: &mut Tree, ch: &str) -> (bool, Vec<Message>) {
+        press_with(overlay, tree, ch, keyboard::Modifiers::default())
+    }
+
+    fn press_with(
+        overlay: &mut TextOverlay,
+        tree: &mut Tree,
+        ch: &str,
+        modifiers: keyboard::Modifiers,
+    ) -> (bool, Vec<Message>) {
         let node = layout::Node::new(Size::new(800.0, 600.0));
         let mut messages = Vec::new();
         let mut shell = Shell::new(&mut messages);
@@ -1259,7 +1274,7 @@ mod tests {
                     keyboard::key::NativeCode::Unidentified,
                 ),
                 location: keyboard::Location::Standard,
-                modifiers: keyboard::Modifiers::default(),
+                modifiers,
                 text: Some(ch.into()),
                 repeat: false,
             }),
@@ -1271,6 +1286,22 @@ mod tests {
         let captured = shell.is_event_captured();
         drop(shell);
         (captured, messages)
+    }
+
+    #[test]
+    fn undo_and_redo_keys_pass_through_while_typing() {
+        let (mut o, mut tree) = typing_in("abc");
+        let ctrl = keyboard::Modifiers::CTRL;
+        let shift = ctrl | keyboard::Modifiers::SHIFT;
+        for (ch, mods) in [("z", ctrl), ("y", ctrl), ("Z", shift)] {
+            let (captured, messages) = press_with(&mut o, &mut tree, ch, mods);
+            assert!(
+                !captured && messages.is_empty(),
+                "the text box swallowed {ch} with {mods:?}, so undo never reached the app"
+            );
+        }
+        let (captured, _) = press_with(&mut o, &mut tree, "a", ctrl);
+        assert!(captured, "Ctrl+A should still select all in the box");
     }
 
     #[test]

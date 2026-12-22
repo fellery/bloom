@@ -54,6 +54,8 @@ pub enum Action {
     TogglePixelGrid,
     ToggleBottomBar,
     ShowOriginal,
+    Undo,
+    Redo,
     OpenMedia,
     CopyImage,
     ExportImage,
@@ -122,6 +124,8 @@ impl Action {
             Self::TogglePixelGrid => "Toggle pixel grid".into(),
             Self::ToggleBottomBar => "Toggle bottom bar".into(),
             Self::ShowOriginal => "Show original (hold)".into(),
+            Self::Undo => "Undo".into(),
+            Self::Redo => "Redo".into(),
             Self::OpenMedia => "Open media".into(),
             Self::CopyImage => "Copy image".into(),
             Self::ExportImage => "Export image".into(),
@@ -162,6 +166,8 @@ impl Action {
             Self::TogglePixelGrid => "Show or hide the pixel grid",
             Self::ToggleBottomBar => "Show or hide the bottom toolbar",
             Self::ShowOriginal => "Hold to see the image without its edits",
+            Self::Undo => "Take back the last change to the edit stack",
+            Self::Redo => "Put back the last change you undid",
             Self::OpenMedia => "Open a media file from disk",
             Self::CopyImage => "Copy the current image to the clipboard",
             Self::ExportImage => "Export the current image to a file",
@@ -198,7 +204,9 @@ impl Action {
             | Self::ToolDraw
             | Self::ToolText
             | Self::BrushSizeUp
-            | Self::BrushSizeDown => KeyCategory::Tools,
+            | Self::BrushSizeDown
+            | Self::Undo
+            | Self::Redo => KeyCategory::Tools,
             Self::TogglePlayback
             | Self::FrameFirst
             | Self::FrameLast
@@ -251,6 +259,8 @@ impl Action {
             Action::ToolText,
             Action::BrushSizeUp,
             Action::BrushSizeDown,
+            Action::Undo,
+            Action::Redo,
             Action::TogglePlayback,
             Action::FrameFirst,
             Action::FramePrev,
@@ -593,6 +603,8 @@ impl Default for Keymap {
         m.insert(Action::TogglePixelGrid, n(key::Code::KeyG));
         m.insert(Action::ToggleBottomBar, n(key::Code::KeyH));
         m.insert(Action::ShowOriginal, n(key::Code::Backslash));
+        m.insert(Action::Undo, c(key::Code::KeyZ));
+        m.insert(Action::Redo, c(key::Code::KeyY));
         m.insert(Action::OpenMedia, c(key::Code::KeyO));
         m.insert(Action::CopyImage, c(key::Code::KeyC));
         m.insert(Action::ExportImage, c(key::Code::KeyE));
@@ -691,6 +703,8 @@ pub(crate) struct KeymapFile {
     pub toggle_pixel_grid: Option<String>,
     pub toggle_bottom_bar: Option<String>,
     pub show_original: Option<String>,
+    pub undo: Option<String>,
+    pub redo: Option<String>,
     pub open_media: Option<String>,
     pub copy_image: Option<String>,
     pub export_image: Option<String>,
@@ -747,6 +761,8 @@ impl From<&Keymap> for KeymapFile {
             toggle_pixel_grid: bind(Action::TogglePixelGrid),
             toggle_bottom_bar: bind(Action::ToggleBottomBar),
             show_original: bind(Action::ShowOriginal),
+            undo: bind(Action::Undo),
+            redo: bind(Action::Redo),
             open_media: bind(Action::OpenMedia),
             copy_image: bind(Action::CopyImage),
             export_image: bind(Action::ExportImage),
@@ -798,6 +814,8 @@ impl From<KeymapFile> for Keymap {
             (f.toggle_pixel_grid, Action::TogglePixelGrid),
             (f.toggle_bottom_bar, Action::ToggleBottomBar),
             (f.show_original, Action::ShowOriginal),
+            (f.undo, Action::Undo),
+            (f.redo, Action::Redo),
             (f.open_media, Action::OpenMedia),
             (f.copy_image, Action::CopyImage),
             (f.export_image, Action::ExportImage),
