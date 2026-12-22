@@ -24,7 +24,7 @@ use crate::{
     components::{edit_panel, info_panel, notifications},
     gallery::Gallery,
     keybinds::Keymap,
-    modifiers::{MediaTiming, Modifier, ViewCtx, kinds::Text, tool_target},
+    modifiers::{MediaTiming, Modifier, ViewCtx, kinds::Text},
     styles::{PAD, spinner_bg_style},
     wgpu::view_program::{Histogram, ViewProgram},
     widgets::{
@@ -79,9 +79,7 @@ pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
 
     if ctx.selected_tool == &Tool::Crop
         && ctx.loading.is_none()
-        && let Some(crop_idx) = tool_target(ctx.modifiers, ctx.active_modifier, |m| {
-            m.enabled && m.kind.as_crop().is_some()
-        })
+        && let Some(crop_idx) = ctx.program.crop_edit_target()
         && let Some(crop) = ctx.modifiers[crop_idx].kind.as_crop()
     {
         let (stage_w, stage_h) = ctx

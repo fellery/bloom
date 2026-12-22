@@ -13,11 +13,14 @@
 //! the whole quad. crop_uv is now always the unit rect, and
 //! a_cropped_document_keeps_its_shape_on_screen pins that.
 //!
-//! The exception is the crop tool: while it is open the view shows the
-//! *uncropped* chain, so the rect can be dragged back out over material the
-//! chain would otherwise discard. That is effective_display_size branching on
-//! crop_tool_active, and the renderer is handed the same widened stack so the
-//! quad and the texture agree about the document.
+//! The exception is the crop tool: while it is open the view widens the crop
+//! being edited, so the rect can be dragged back out over material the chain
+//! would otherwise discard. Crops before it stay applied and crops after it
+//! are widened too, so the screen shows exactly that crop's stage input, the
+//! space its rect is stored in. Widening every crop instead showed the source
+//! while a later crop's overlay measured against an earlier crop's output.
+//! displayed_modifiers is that stack; effective_display_size and the renderer
+//! both use it so the quad and the texture agree about the document.
 //!
 //! Everything that overlays the view -- the pixel grid, the overlays' uv --
 //! therefore measures against effective_display_size, which starts at its own
@@ -75,6 +78,7 @@ use crate::{
         kinds::{Resize, ResizeMode},
         plan::{ImageSpec, chain_output_spec, plan_modifiers, stage_inputs},
         text_raster::TextRaster,
+        tool_target,
     },
     wgpu::{
         media::animation::Animation,
@@ -165,6 +169,7 @@ pub struct ViewProgram {
     rotation: u8,
     pub modifiers: Arc<Vec<Modifier>>,
     pub crop_tool_active: bool,
+    pub selected_modifier: Option<usize>,
     dirty: Arc<std::sync::atomic::AtomicBool>,
     pre_clear_gpu: Arc<std::sync::atomic::AtomicBool>,
     reprocess_pending: Arc<std::sync::atomic::AtomicBool>,
@@ -221,6 +226,7 @@ impl Default for ViewProgram {
             uploaded_mipmap_zoom_out: true,
             modifiers: Arc::new(Vec::new()),
             crop_tool_active: false,
+            selected_modifier: None,
             dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             pre_clear_gpu: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             reprocess_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -569,44 +575,42 @@ impl ViewProgram {
         (!trim.is_full()).then(|| trim.resolve(duration))
     }
 
-    fn effective_display_size(&self) -> Vec2 {
-        if self.crop_tool_active {
-            self.uncropped_chain_size()
-        } else {
-            self.chain_output_size()
+    pub fn crop_edit_target(&self) -> Option<usize> {
+        if !self.crop_tool_active {
+            return None;
+        }
+        tool_target(&self.modifiers, self.selected_modifier, |m| {
+            m.enabled && m.kind.as_crop().is_some()
+        })
+    }
+
+    fn displayed_modifiers(&self) -> Arc<Vec<Modifier>> {
+        match self.crop_edit_target() {
+            Some(from) => Arc::new(Self::widen_crops_from(&self.modifiers, from)),
+            None => self.modifiers.clone(),
         }
     }
 
-    fn chain_output_size(&self) -> Vec2 {
+    fn effective_display_size(&self) -> Vec2 {
         if self.image_size == Vec2::ZERO {
             return self.image_size;
         }
         let out = chain_output_spec(
             ImageSpec::new(self.image_size.x as u32, self.image_size.y as u32),
-            &plan_modifiers(&self.modifiers),
+            &plan_modifiers(&self.displayed_modifiers()),
         );
         vec2(out.w as f32, out.h as f32)
     }
 
-    fn uncropped_chain_size(&self) -> Vec2 {
-        if self.image_size == Vec2::ZERO {
-            return self.image_size;
-        }
-        let mut cur = ImageSpec::new(self.image_size.x as u32, self.image_size.y as u32);
-        for m in self.modifiers.iter() {
-            if m.has_visible_effect() && m.kind.as_crop().is_none() {
-                cur = m.kind.output_spec(cur);
-            }
-        }
-        vec2(cur.w as f32, cur.h as f32)
-    }
-
-    fn widen_crops(modifiers: &[Modifier]) -> Vec<Modifier> {
+    fn widen_crops_from(modifiers: &[Modifier], from: usize) -> Vec<Modifier> {
         modifiers
             .iter()
-            .map(|m| {
+            .enumerate()
+            .map(|(i, m)| {
                 let mut m = m.clone();
-                if let Some(c) = m.kind.as_crop_mut() {
+                if i >= from
+                    && let Some(c) = m.kind.as_crop_mut()
+                {
                     *c = crate::modifiers::kinds::Crop::default();
                 }
                 m
@@ -691,31 +695,22 @@ impl ViewProgram {
         .truncate();
         let eff = self.effective_display_size();
         let local_px = (img_ndc + 1.0) * 0.5 * vec2(eff.x, -eff.y) + vec2(0.0, eff.y);
-
-        let displayed = if self.crop_tool_active {
-            self.uncropped_chain_size()
-        } else {
-            self.chain_output_size()
-        };
-        if displayed == Vec2::ZERO {
+        if eff == Vec2::ZERO {
             return Some(local_px);
         }
-        let (scale, origin) = self.doc_to_source(self.crop_tool_active);
+        let (scale, origin) = self.doc_to_source();
         Some(local_px * scale + origin)
     }
 
-    fn doc_to_source(&self, widened: bool) -> (Vec2, Vec2) {
+    fn doc_to_source(&self) -> (Vec2, Vec2) {
         let mut cur = ImageSpec::new(self.image_size.x as u32, self.image_size.y as u32);
         let mut scale = Vec2::ONE;
         let mut origin = Vec2::ZERO;
-        for m in self.modifiers.iter() {
+        for m in self.displayed_modifiers().iter() {
             if !m.has_visible_effect() {
                 continue;
             }
             if let Some(c) = m.kind.as_crop() {
-                if widened {
-                    continue;
-                }
                 let (x, y, _, _) = c.rect_in(cur);
                 origin += vec2(x, y) * scale;
                 cur = m.kind.output_spec(cur);
@@ -764,7 +759,7 @@ impl ViewProgram {
         if src == Vec2::ZERO {
             return [0.0, 0.0, 1.0, 1.0];
         }
-        let (scale, origin) = self.doc_to_source(self.crop_tool_active);
+        let (scale, origin) = self.doc_to_source();
         let doc = self.effective_display_size();
         let far = origin + doc * scale;
         [
@@ -1312,11 +1307,7 @@ impl Program<Message> for ViewProgram {
             smooth_zoom_in: self.smooth_zoom_in,
             doc_region: self.doc_region(),
             doc_size: self.effective_display_size(),
-            modifiers: if self.crop_tool_active {
-                Arc::new(Self::widen_crops(&self.modifiers))
-            } else {
-                self.modifiers.clone()
-            },
+            modifiers: self.displayed_modifiers(),
             dirty: self.dirty.swap(false, std::sync::atomic::Ordering::AcqRel),
             pre_clear_gpu: Arc::clone(&self.pre_clear_gpu),
             reprocess_pending: Arc::clone(&self.reprocess_pending),
@@ -2054,11 +2045,7 @@ mod crop_tests {
                 })));
             p.crop_tool_active = tool_open;
 
-            let rendered = if p.crop_tool_active {
-                ViewProgram::widen_crops(&p.modifiers)
-            } else {
-                p.modifiers.to_vec()
-            };
+            let rendered = p.displayed_modifiers();
             let doc = chain_output_spec(ImageSpec::new(w, h), &plan_modifiers(&rendered));
             let laid_out = p.effective_display_size();
 
@@ -3079,6 +3066,76 @@ mod crop_stage_space_tests {
             Some((0.0, 0.0, 2000.0, 1500.0)),
             "after the resize shrank to 50%, the crop's stored 4000x3000 is clamped \
              to 2000x1500 when rendered, and the overlay must draw that"
+        );
+    }
+}
+
+#[cfg(test)]
+mod crop_tool_stack_tests {
+    use super::*;
+    use crate::modifiers::ModifierKind;
+    use crate::modifiers::kinds::Crop;
+
+    fn crop(x: f32, y: f32, w: f32, h: f32) -> Modifier {
+        Modifier::new(ModifierKind::Crop(Crop {
+            x,
+            y,
+            width: w,
+            height: h,
+        }))
+    }
+
+    fn two_crops(selected: Option<usize>) -> ViewProgram {
+        let mut p = ViewProgram::default();
+        p.set_image(ImageData::new(vec![0u8; 4000 * 3000 * 4], 4000, 3000));
+        p.modifiers_mut().push(crop(1000.0, 0.0, 2000.0, 3000.0));
+        p.modifiers_mut().push(crop(0.0, 0.0, 1000.0, 1500.0));
+        p.set_bounds(Rectangle::new(
+            iced::Point::ORIGIN,
+            iced::Size::new(1600.0, 1200.0),
+        ));
+        p.crop_tool_active = true;
+        p.selected_modifier = selected;
+        p
+    }
+
+    fn overlay_corners_in_source(p: &ViewProgram, idx: usize) -> (Vec2, Vec2) {
+        let (x, y, w, h) = p.crop_overlay_rect(idx).expect("a crop");
+        let (bw, bh) = p.crop_overlay_bounds(idx).expect("bounds");
+        let to_src = |u: f32, v: f32| {
+            let screen = p
+                .image_uv_to_screen(vec2(u / bw, v / bh))
+                .expect("on screen");
+            p.screen_to_image_coords(screen).expect("on the image")
+        };
+        (to_src(x, y), to_src(x + w, y + h))
+    }
+
+    fn close(a: Vec2, b: Vec2) -> bool {
+        (a - b).abs().max_element() < 1.0
+    }
+
+    #[test]
+    fn the_overlay_of_a_second_crop_sits_on_the_region_it_keeps() {
+        for selected in [Some(1), None] {
+            let p = two_crops(selected);
+            let (tl, br) = overlay_corners_in_source(&p, 1);
+            assert!(
+                close(tl, vec2(1000.0, 0.0)) && close(br, vec2(2000.0, 1500.0)),
+                "selected={selected:?}: the second crop keeps source (1000,0)-(2000,1500) \
+                 but its overlay is drawn over {tl:?}-{br:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_overlay_of_a_first_crop_sits_on_the_region_it_keeps() {
+        let p = two_crops(Some(0));
+        let (tl, br) = overlay_corners_in_source(&p, 0);
+        assert!(
+            close(tl, vec2(1000.0, 0.0)) && close(br, vec2(3000.0, 3000.0)),
+            "the first crop keeps source (1000,0)-(3000,3000) but its overlay is \
+             drawn over {tl:?}-{br:?}"
         );
     }
 }

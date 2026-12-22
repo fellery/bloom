@@ -90,6 +90,7 @@ pub fn update(
 ) -> Task<Message> {
     let doc_before = program.document_size();
     let task = update_inner(state, program, timed, msg);
+    program.selected_modifier = state.active;
     if program.document_size() != doc_before {
         program.fit();
     }
@@ -488,6 +489,25 @@ mod fit_on_resize_tests {
             chain_output_spec(ImageSpec::new(SRC_W, SRC_H), &plan_modifiers(&p.modifiers)),
             ImageSpec::new(100, 80),
             "the second crop takes 100x80 of the 400x300 the first produced"
+        );
+    }
+
+    #[test]
+    fn the_crop_tool_edits_the_crop_that_is_selected() {
+        let mut p = program_with_resize();
+        p.modifiers_mut().clear();
+        let mut st = EditState::default();
+        let _ = update(&mut st, &mut p, false, EditMsg::Add(ModifierType::Crop));
+        let _ = update(&mut st, &mut p, false, EditMsg::Add(ModifierType::Crop));
+        let _ = update(&mut st, &mut p, false, EditMsg::SelectTool(Tool::Crop));
+        assert_eq!(p.crop_edit_target(), Some(1));
+
+        let _ = update(&mut st, &mut p, false, EditMsg::SetActive(0));
+        assert_eq!(
+            p.crop_edit_target(),
+            Some(0),
+            "the view must widen the crop the panel has selected, or the overlay \
+             measures that crop against a picture it is not drawn on"
         );
     }
 
