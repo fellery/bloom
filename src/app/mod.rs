@@ -184,7 +184,8 @@ impl From<TransportMsg> for Message {
 }
 
 impl App {
-    pub fn new(path: Option<PathBuf>, config: Config) -> (Self, Task<Message>) {
+    pub fn new(path: Option<PathBuf>, mut config: Config) -> (Self, Task<Message>) {
+        let warning = config.load_warning.take();
         let effective_path = path.or_else(|| {
             if config.remember_last {
                 config.last_media.as_ref().filter(|p| p.exists()).cloned()
@@ -193,6 +194,10 @@ impl App {
             }
         });
         let mut app = Self::from_config(config);
+        if let Some(warning) = warning {
+            app.notifications
+                .push(NotificationEntry::new(Notification::warning(warning)));
+        }
         if let Some(p) = effective_path {
             app.gallery = Gallery::new(&p);
             app.loading = Some(Gallery::filename(&p));

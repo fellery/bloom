@@ -4,9 +4,16 @@
 //! are separate types with conversions between them so the file format can
 //! carry optional and versioned fields without the runtime type growing
 //! Options for values that always have a resolved default.
+//!
+//! Every field has a default, and a value that does not parse is dropped on
+//! its own rather than failing the whole file: one typo used to reset every
+//! setting, and the next exit saved those defaults over the user's file. A
+//! file that needed either fallback is copied to config.toml.bak first, and
+//! load_warning tells the user. Saves write a temp file and rename it, so a
+//! crash mid-write cannot leave a truncated config.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use iced::Theme;
 use serde::{Deserialize, Serialize};
@@ -73,6 +80,7 @@ pub struct Config {
     pub pixel_preview_size: u32,
     pub volume: f32,
     pub muted: bool,
+    pub load_warning: Option<String>,
 }
 
 impl Default for Config {
@@ -100,13 +108,16 @@ impl Default for Config {
             pixel_preview_size: PIXEL_PREVIEW_SIZE_DEFAULT,
             volume: VOLUME_DEFAULT,
             muted: false,
+            load_warning: None,
         }
     }
 }
 
 #[derive(Serialize, Deserialize)]
 struct ConfigFile {
+    #[serde(default = "default_theme")]
     theme: String,
+    #[serde(default)]
     show_info: bool,
     #[serde(default)]
     show_edit: bool,
@@ -116,6 +127,7 @@ struct ConfigFile {
     show_checkerboard: bool,
     #[serde(default)]
     show_pixel_grid: bool,
+    #[serde(default = "default_true")]
     rounded: bool,
     #[serde(default = "default_true")]
     decorations: bool,
@@ -147,6 +159,10 @@ struct ConfigFile {
     volume: f32,
     #[serde(default)]
     muted: bool,
+}
+
+fn default_theme() -> String {
+    Theme::Dark.to_string()
 }
 
 fn default_true() -> bool {
@@ -227,6 +243,7 @@ impl From<ConfigFile> for Config {
             pixel_preview_size,
             volume: f.volume.clamp(0.0, VOLUME_MAX),
             muted: f.muted,
+            load_warning: None,
         }
     }
 }
@@ -243,38 +260,170 @@ fn config_path() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("bloom").join("config.toml"))
 }
 
+fn parse_lenient(text: &str) -> Result<(ConfigFile, Vec<String>), String> {
+    let table: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
+    let mut kept = toml::Table::new();
+    let mut rejected = Vec::new();
+    for (key, value) in table {
+        kept.insert(key.clone(), value);
+        if toml::Value::Table(kept.clone())
+            .try_into::<ConfigFile>()
+            .is_err()
+        {
+            kept.remove(&key);
+            rejected.push(key);
+        }
+    }
+    let file = toml::Value::Table(kept)
+        .try_into::<ConfigFile>()
+        .map_err(|e| e.to_string())?;
+    Ok((file, rejected))
+}
+
 impl Config {
     pub fn load() -> Self {
-        let Some(path) = config_path() else {
+        match config_path() {
+            Some(path) => Self::load_from(&path),
+            None => Self::default(),
+        }
+    }
+
+    pub fn load_from(path: &Path) -> Self {
+        let Ok(text) = std::fs::read_to_string(path) else {
             return Self::default();
         };
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(_) => return Self::default(),
-        };
-        toml::from_str::<ConfigFile>(&text)
-            .map(Into::into)
-            .unwrap_or_default()
+        let backup = path.with_extension("toml.bak");
+        let keep_original = || std::fs::copy(path, &backup).is_ok();
+        match parse_lenient(&text) {
+            Ok((file, rejected)) if rejected.is_empty() => file.into(),
+            Ok((file, rejected)) => {
+                let kept = keep_original();
+                Self {
+                    load_warning: Some(format!(
+                        "Ignored invalid settings: {}.{}",
+                        rejected.join(", "),
+                        if kept {
+                            " The original file was kept as config.toml.bak."
+                        } else {
+                            ""
+                        }
+                    )),
+                    ..file.into()
+                }
+            }
+            Err(e) => {
+                let kept = keep_original();
+                Self {
+                    load_warning: Some(format!(
+                        "Settings could not be read, so defaults are in use ({}).{}",
+                        e.lines().next().unwrap_or_default().trim(),
+                        if kept {
+                            " The original file was kept as config.toml.bak."
+                        } else {
+                            ""
+                        }
+                    )),
+                    ..Self::default()
+                }
+            }
+        }
     }
 
     pub fn save(&self) {
-        let Some(path) = config_path() else {
-            eprintln!("bloom: could not determine config directory");
-            return;
-        };
+        match config_path() {
+            Some(path) => self.save_to(&path),
+            None => eprintln!("bloom: could not determine config directory"),
+        }
+    }
+
+    pub fn save_to(&self, path: &Path) {
         if let Some(parent) = path.parent()
             && let Err(e) = std::fs::create_dir_all(parent)
         {
             eprintln!("bloom: could not create config dir: {e}");
             return;
         }
-        match toml::to_string_pretty(&ConfigFile::from(self)) {
-            Ok(text) => {
-                if let Err(e) = std::fs::write(&path, text) {
-                    eprintln!("bloom: failed to write config: {e}");
-                }
+        let text = match toml::to_string_pretty(&ConfigFile::from(self)) {
+            Ok(text) => text,
+            Err(e) => {
+                eprintln!("bloom: failed to serialize config: {e}");
+                return;
             }
-            Err(e) => eprintln!("bloom: failed to serialize config: {e}"),
+        };
+        let tmp = path.with_extension("toml.tmp");
+        if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path)) {
+            let _ = std::fs::remove_file(&tmp);
+            eprintln!("bloom: failed to write config: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str, text: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bloom-config-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_missing_field_keeps_every_other_setting() {
+        let path = scratch("missing", "theme = \"Nord\"\nshow_info = true\n");
+        let config = Config::load_from(&path);
+        assert_eq!(config.theme, Theme::Nord);
+        assert!(config.show_info);
+        assert!(config.rounded);
+        assert_eq!(config.load_warning, None);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_bad_value_drops_only_that_setting_and_says_so() {
+        let path = scratch(
+            "bad-value",
+            "theme = \"Nord\"\nshow_info = \"yes\"\nrounded = false\n",
+        );
+        let config = Config::load_from(&path);
+        assert_eq!(config.theme, Theme::Nord);
+        assert!(!config.rounded);
+        assert!(!config.show_info);
+        let warning = config.load_warning.expect("the user is told");
+        assert!(warning.contains("show_info"), "{warning}");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn an_unreadable_file_is_backed_up_before_it_can_be_overwritten() {
+        let original = "theme = \"Nord\"\nshow_info = [\n";
+        let path = scratch("broken", original);
+        let config = Config::load_from(&path);
+        assert_eq!(config.theme, Theme::Dark);
+        assert!(config.load_warning.is_some());
+        config.save_to(&path);
+        let backup = path.with_extension("toml.bak");
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), original);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn settings_survive_a_save_and_load() {
+        let path = scratch("roundtrip", "");
+        let config = Config {
+            theme: Theme::Ferra,
+            ui_scale: 1.3,
+            muted: true,
+            ..Config::default()
+        };
+        config.save_to(&path);
+        let loaded = Config::load_from(&path);
+        assert_eq!(loaded.theme, Theme::Ferra);
+        assert_eq!(loaded.ui_scale, 1.3);
+        assert!(loaded.muted);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }
