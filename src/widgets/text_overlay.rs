@@ -4,6 +4,13 @@
 //! place across pan and zoom, and hit testing converts the cursor inward
 //! rather than converting the box outward.
 //!
+//! Those coordinates are the text stage's input, the space its raster is built
+//! in. frame maps one stage pixel to the screen at the anchor, giving the box
+//! its position, its screen pixels per text pixel, and the extra angle the
+//! view adds. Sizing by the view's document scale instead drew the box twice
+//! the text's size under a 50% resize, and ignoring the view's quarter turns
+//! left the box upright while the glyphs were drawn on their side.
+//!
 //! Editing state (caret, selection, composition) lives here rather than in the
 //! modifier, so the modifier stores only the finished text and its styling.
 
@@ -150,11 +157,36 @@ impl TextOverlay {
         }
     }
 
+    fn frame(&self, idx: usize, t: &Text) -> Option<(Vec2, f32, f32)> {
+        let (sw, sh) = self.program.stage_input_size(idx)?;
+        let uv = vec2(t.x, t.y);
+        let anchor = self.program.stage_uv_to_screen(idx, uv)?;
+        let ex = self
+            .program
+            .stage_uv_to_screen(idx, uv + vec2(1.0 / sw as f32, 0.0))?
+            - anchor;
+        let ey = self
+            .program
+            .stage_uv_to_screen(idx, uv + vec2(0.0, 1.0 / sh as f32))?
+            - anchor;
+        Some((anchor, (ex.length() + ey.length()) * 0.5, ex.y.atan2(ex.x)))
+    }
+
+    fn px_scale(&self) -> f32 {
+        self.frame(self.idx, &self.text)
+            .map_or_else(|| self.program.scale(), |f| f.1)
+    }
+
+    fn angle(&self) -> f32 {
+        let turn = self.frame(self.idx, &self.text).map_or(0.0, |f| f.2);
+        self.text.rotation.to_radians() + turn
+    }
+
     fn other_box(&self, other: &OtherText) -> Option<(Vec2, Vec2, [Vec2; 4])> {
         let t = &other.text;
-        let anchor = self.program.image_uv_to_screen(vec2(t.x, t.y))?;
-        let h = self.half_extents_of(t, other.block_w, other.block_h);
-        let (s, c) = t.rotation.to_radians().sin_cos();
+        let (anchor, k, turn) = self.frame(other.idx, t)?;
+        let h = self.half_extents_of(t, other.block_w, other.block_h, k);
+        let (s, c) = (t.rotation.to_radians() + turn).sin_cos();
         let rot = |v: Vec2| vec2(v.x * c - v.y * s, v.x * s + v.y * c);
         let corners = [
             anchor + rot(vec2(-h.x, -h.y)),
@@ -170,7 +202,8 @@ impl TextOverlay {
             let Some((anchor, h, _)) = self.other_box(other) else {
                 continue;
             };
-            let (s, c) = (-other.text.rotation.to_radians()).sin_cos();
+            let turn = self.frame(other.idx, &other.text).map_or(0.0, |f| f.2);
+            let (s, c) = (-(other.text.rotation.to_radians() + turn)).sin_cos();
             let d = local - anchor;
             let unrot = vec2(d.x * c - d.y * s, d.x * s + d.y * c);
             if unrot.x.abs() <= h.x + EDGE_BAND && unrot.y.abs() <= h.y + EDGE_BAND {
@@ -209,7 +242,7 @@ impl TextOverlay {
         h: Vec2,
         caret: usize,
     ) -> (Vec2, Vec2) {
-        let scale = self.program.scale();
+        let scale = self.px_scale();
         let (cx, cy, line_h) = shaped.caret_offset(caret);
         let box_h = h.y * 2.0;
         let caret_h = (line_h * scale).min(box_h);
@@ -224,12 +257,10 @@ impl TextOverlay {
     }
 
     fn anchor_screen(&self) -> Option<Vec2> {
-        self.program
-            .image_uv_to_screen(vec2(self.text.x, self.text.y))
+        self.frame(self.idx, &self.text).map(|f| f.0)
     }
 
-    fn half_extents_of(&self, text: &Text, block_w: f32, block_h: f32) -> Vec2 {
-        let scale = self.program.scale();
+    fn half_extents_of(&self, text: &Text, block_w: f32, block_h: f32, scale: f32) -> Vec2 {
         let (bw, bh) = if block_w > 0.0 && block_h > 0.0 {
             (block_w, block_h)
         } else {
@@ -239,7 +270,7 @@ impl TextOverlay {
     }
 
     fn half_extents_for(&self, block_w: f32, block_h: f32) -> Vec2 {
-        self.half_extents_of(&self.text, block_w, block_h)
+        self.half_extents_of(&self.text, block_w, block_h, self.px_scale())
     }
 
     fn half_extents(&self) -> Vec2 {
@@ -247,7 +278,7 @@ impl TextOverlay {
     }
 
     fn rotate(&self, v: Vec2) -> Vec2 {
-        let (s, c) = self.text.rotation.to_radians().sin_cos();
+        let (s, c) = self.angle().sin_cos();
         vec2(v.x * c - v.y * s, v.x * s + v.y * c)
     }
 
@@ -297,7 +328,7 @@ impl TextOverlay {
     }
 
     fn unrotate(&self, v: Vec2) -> Vec2 {
-        let (s, c) = (-self.text.rotation.to_radians()).sin_cos();
+        let (s, c) = (-self.angle()).sin_cos();
         vec2(v.x * c - v.y * s, v.x * s + v.y * c)
     }
 
@@ -311,8 +342,8 @@ impl TextOverlay {
         match drag.grab {
             Grab::Move => {
                 if let (Some(start_uv), Some(cur_uv)) = (
-                    self.program.screen_to_image_uv(drag.start_cursor),
-                    self.program.screen_to_image_uv(local),
+                    self.program.screen_to_stage_uv(self.idx, drag.start_cursor),
+                    self.program.screen_to_stage_uv(self.idx, local),
                 ) {
                     let nx = drag.start_x + cur_uv.x - start_uv.x;
                     let ny = drag.start_y + cur_uv.y - start_uv.y;
@@ -403,13 +434,13 @@ impl TextOverlay {
     }
 
     fn block_to_screen(&self, anchor: Vec2, h: Vec2, lx: f32, ly: f32) -> Vec2 {
-        let scale = self.program.scale();
+        let scale = self.px_scale();
         let p = vec2(-h.x + lx * scale, -h.y + ly * scale);
         anchor + self.rotate(p)
     }
 
     fn caret_from_cursor(&self, anchor: Vec2, local: Vec2) -> usize {
-        let scale = self.program.scale().max(1e-4);
+        let scale = self.px_scale().max(1e-4);
         let h = self.half_extents();
         let block = self.unrotate(local - anchor) + h;
         text_render::caret_at_point(&self.text, block.x / scale, block.y / scale)
@@ -892,5 +923,133 @@ impl Widget<Message, Theme, Renderer> for TextOverlay {
 impl<'a> From<TextOverlay> for Element<'a, Message> {
     fn from(o: TextOverlay) -> Self {
         Element::new(o)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modifiers::kinds::{Crop, Resize, ResizeFilter, ResizeMode};
+    use crate::modifiers::{Modifier, ModifierKind};
+    use crate::wgpu::media::image_data::ImageData;
+
+    const W: u32 = 400;
+    const H: u32 = 300;
+
+    fn text(x: f32) -> Text {
+        Text {
+            content: "HHHH".into(),
+            size: 40.0,
+            x,
+            ..Default::default()
+        }
+    }
+
+    fn half() -> Modifier {
+        Modifier::new(ModifierKind::Resize(Resize {
+            mode: ResizeMode::Percent,
+            width: 50.0,
+            height: 50.0,
+            filter: ResizeFilter::Bilinear,
+            lock_aspect: true,
+        }))
+    }
+
+    fn right_half() -> Modifier {
+        Modifier::new(ModifierKind::Crop(Crop {
+            x: 200.0,
+            y: 0.0,
+            width: 200.0,
+            height: 300.0,
+        }))
+    }
+
+    fn program(stack: Vec<Modifier>, turns: u8) -> ViewProgram {
+        let mut p = ViewProgram::default();
+        p.set_image(ImageData::new(vec![0u8; (W * H * 4) as usize], W, H));
+        p.modifiers_mut().extend(stack);
+        p.set_bounds(Rectangle::new(iced::Point::ORIGIN, Size::new(800.0, 600.0)));
+        for _ in 0..turns {
+            p.rotate();
+        }
+        p.fit();
+        p
+    }
+
+    fn bbox(points: impl IntoIterator<Item = Vec2>) -> (Vec2, Vec2) {
+        points.into_iter().fold(
+            (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)),
+            |(lo, hi), p| (lo.min(p), hi.max(p)),
+        )
+    }
+
+    fn ink_on_screen(p: &ViewProgram) -> (Vec2, Vec2) {
+        let layers = crate::modifiers::text_raster::build_layers(&p.modifiers, W, H);
+        let src = vec![0u8; (W * H * 4) as usize];
+        let out = crate::modifiers::cpu::render_full(&p.modifiers, &layers, &[], &src, W, H);
+        let (dw, dh) = p.document_size().expect("a document");
+        let (mut lo, mut hi) = (vec2(f32::MAX, f32::MAX), vec2(0.0f32, 0.0f32));
+        for y in 0..dh {
+            for x in 0..dw {
+                if out[((y * dw + x) * 4) as usize] > 128 {
+                    lo = lo.min(vec2(x as f32, y as f32));
+                    hi = hi.max(vec2(x as f32 + 1.0, y as f32 + 1.0));
+                }
+            }
+        }
+        assert!(hi.x > lo.x, "no text was rendered");
+        let doc = vec2(dw as f32, dh as f32);
+        bbox(
+            [lo, vec2(hi.x, lo.y), hi, vec2(lo.x, hi.y)]
+                .map(|c| p.image_uv_to_screen(c / doc).expect("on screen")),
+        )
+    }
+
+    fn box_on_screen(p: &ViewProgram, idx: usize, t: &Text) -> (Vec2, Vec2) {
+        let o = TextOverlay::new(p.clone(), Some((idx, t)), vec![]);
+        let anchor = o.anchor_screen().expect("on screen");
+        bbox(o.corners_for(anchor, o.half_extents()))
+    }
+
+    fn fit(p: &ViewProgram, idx: usize, t: &Text) -> (Vec2, Vec2) {
+        let (ilo, ihi) = ink_on_screen(p);
+        let (blo, bhi) = box_on_screen(p, idx, t);
+        let size = bhi - blo;
+        let offset = ((ilo + ihi) - (blo + bhi)) * 0.5 / size;
+        ((ihi - ilo) / size, offset)
+    }
+
+    #[test]
+    fn the_text_box_sits_on_the_rendered_text() {
+        let t = text(0.5);
+        let (want, want_off) = fit(
+            &program(vec![Modifier::new(ModifierKind::Text(t.clone()))], 0),
+            0,
+            &t,
+        );
+        let tt = |x| Modifier::new(ModifierKind::Text(text(x)));
+        let cases = [
+            ("text then resize", vec![tt(0.5), half()], 0, 0, 0.5),
+            ("text then crop", vec![tt(0.75), right_half()], 0, 0, 0.75),
+            ("resize then text", vec![half(), tt(0.5)], 1, 0, 0.5),
+            ("quarter-turned view", vec![tt(0.5)], 0, 1, 0.5),
+        ];
+        for (label, stack, idx, turns, x) in cases {
+            let p = program(stack, turns);
+            let (ratio, off) = fit(&p, idx, &text(x));
+            let (want, want_off) = if turns % 2 == 1 {
+                (vec2(want.y, want.x), vec2(-want_off.y, want_off.x))
+            } else {
+                (want, want_off)
+            };
+            assert!(
+                (ratio - want).abs().max_element() < 0.1 * want.max_element()
+                    && (off - want_off).abs().max_element() < 0.05,
+                "{label}: the rendered text fills {ratio:?} of the box on screen, \
+                 offset {off:?} from its center, but {want:?} offset {want_off:?} \
+                 with nothing applied, so the box is not where or how big the text \
+                 is drawn"
+            );
+        }
     }
 }
