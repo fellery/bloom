@@ -53,6 +53,7 @@ pub enum Action {
     ToggleCheckerboard,
     TogglePixelGrid,
     ToggleBottomBar,
+    ShowOriginal,
     OpenMedia,
     CopyImage,
     ExportImage,
@@ -120,6 +121,7 @@ impl Action {
             Self::ToggleCheckerboard => "Toggle checkerboard".into(),
             Self::TogglePixelGrid => "Toggle pixel grid".into(),
             Self::ToggleBottomBar => "Toggle bottom bar".into(),
+            Self::ShowOriginal => "Show original (hold)".into(),
             Self::OpenMedia => "Open media".into(),
             Self::CopyImage => "Copy image".into(),
             Self::ExportImage => "Export image".into(),
@@ -159,6 +161,7 @@ impl Action {
             Self::ToggleCheckerboard => "Show or hide the checkerboard background",
             Self::TogglePixelGrid => "Show or hide the pixel grid",
             Self::ToggleBottomBar => "Show or hide the bottom toolbar",
+            Self::ShowOriginal => "Hold to see the image without its edits",
             Self::OpenMedia => "Open a media file from disk",
             Self::CopyImage => "Copy the current image to the clipboard",
             Self::ExportImage => "Export the current image to a file",
@@ -188,7 +191,8 @@ impl Action {
             | Self::ToggleEditPanel
             | Self::ToggleCheckerboard
             | Self::TogglePixelGrid
-            | Self::ToggleBottomBar => KeyCategory::View,
+            | Self::ToggleBottomBar
+            | Self::ShowOriginal => KeyCategory::View,
             Self::ToolSelect
             | Self::ToolCrop
             | Self::ToolDraw
@@ -240,6 +244,7 @@ impl Action {
             Action::ToggleCheckerboard,
             Action::TogglePixelGrid,
             Action::ToggleBottomBar,
+            Action::ShowOriginal,
             Action::ToolSelect,
             Action::ToolCrop,
             Action::ToolDraw,
@@ -587,6 +592,7 @@ impl Default for Keymap {
         m.insert(Action::ToggleCheckerboard, n(key::Code::KeyB));
         m.insert(Action::TogglePixelGrid, n(key::Code::KeyG));
         m.insert(Action::ToggleBottomBar, n(key::Code::KeyH));
+        m.insert(Action::ShowOriginal, n(key::Code::Backslash));
         m.insert(Action::OpenMedia, c(key::Code::KeyO));
         m.insert(Action::CopyImage, c(key::Code::KeyC));
         m.insert(Action::ExportImage, c(key::Code::KeyE));
@@ -684,6 +690,7 @@ pub(crate) struct KeymapFile {
     pub toggle_checkerboard: Option<String>,
     pub toggle_pixel_grid: Option<String>,
     pub toggle_bottom_bar: Option<String>,
+    pub show_original: Option<String>,
     pub open_media: Option<String>,
     pub copy_image: Option<String>,
     pub export_image: Option<String>,
@@ -739,6 +746,7 @@ impl From<&Keymap> for KeymapFile {
             toggle_checkerboard: bind(Action::ToggleCheckerboard),
             toggle_pixel_grid: bind(Action::TogglePixelGrid),
             toggle_bottom_bar: bind(Action::ToggleBottomBar),
+            show_original: bind(Action::ShowOriginal),
             open_media: bind(Action::OpenMedia),
             copy_image: bind(Action::CopyImage),
             export_image: bind(Action::ExportImage),
@@ -789,6 +797,7 @@ impl From<KeymapFile> for Keymap {
             (f.toggle_checkerboard, Action::ToggleCheckerboard),
             (f.toggle_pixel_grid, Action::TogglePixelGrid),
             (f.toggle_bottom_bar, Action::ToggleBottomBar),
+            (f.show_original, Action::ShowOriginal),
             (f.open_media, Action::OpenMedia),
             (f.copy_image, Action::CopyImage),
             (f.export_image, Action::ExportImage),

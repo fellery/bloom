@@ -293,6 +293,12 @@ macro_rules! define_modifiers {
                     $(ModifierKind::$variant(m) => m,)*
                 }
             }
+
+            pub fn defaults(&self) -> ModifierKind {
+                match self {
+                    $(ModifierKind::$variant(_) => ModifierKind::$variant($variant::default()),)*
+                }
+            }
         }
 
         impl From<ModifierType> for ModifierKind {
@@ -377,6 +383,22 @@ impl ModifierKind {
 
     pub fn hash_into(&self, hasher: &mut DefaultHasher) {
         self.as_impl().hash(hasher);
+    }
+
+    pub fn can_reset(&self) -> bool {
+        use std::hash::Hasher;
+        if matches!(
+            self,
+            ModifierKind::Crop(_) | ModifierKind::Drawing(_) | ModifierKind::Text(_)
+        ) {
+            return false;
+        }
+        let hash = |k: &ModifierKind| {
+            let mut h = DefaultHasher::new();
+            k.hash_into(&mut h);
+            h.finish()
+        };
+        hash(self) != hash(&self.defaults())
     }
 
     pub fn view(&self, index: usize, ctx: ViewCtx) -> Element<'_, Message> {

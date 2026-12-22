@@ -16,8 +16,8 @@ use crate::app::{EditMsg, Message};
 use crate::modifiers::plan::{ImageSpec, stage_inputs};
 use crate::modifiers::{Modifier, ViewCtx};
 use crate::styles::{
-    PAD, modifier_active_card_style, modifier_card_style, modifier_drop_indicator_style,
-    plain_icon_button_style, svg_style,
+    PAD, modifier_active_card_style, modifier_card_style, modifier_disabled_card_style,
+    modifier_drop_indicator_style, plain_icon_button_style, svg_style,
 };
 use crate::widgets::modifier_picker::ModifierPicker;
 
@@ -107,6 +107,30 @@ fn icon_btn<'a>(icon: &'static [u8], msg: Message) -> Element<'a, Message> {
     .into()
 }
 
+fn reset_btn<'a>(index: usize, modifier: &Modifier) -> Element<'a, Message> {
+    if modifier.kind.can_reset() {
+        icon_btn(
+            include_bytes!("../../assets/icons/reset.svg"),
+            EditMsg::ResetModifier(index).into(),
+        )
+    } else {
+        iced::widget::Space::new().width(Length::Fixed(20.0)).into()
+    }
+}
+
+fn disabled_name_style(theme: &iced::Theme) -> text::Style {
+    text::Style {
+        color: Some(
+            theme
+                .extended_palette()
+                .background
+                .base
+                .text
+                .scale_alpha(0.45),
+        ),
+    }
+}
+
 fn card<'a>(
     index: usize,
     modifier: &'a Modifier,
@@ -146,10 +170,16 @@ fn card<'a>(
         container(
             text(modifier.kind.name())
                 .size(10)
-                .wrapping(text::Wrapping::None),
+                .wrapping(text::Wrapping::None)
+                .style(if modifier.enabled {
+                    text::default
+                } else {
+                    disabled_name_style
+                }),
         )
         .width(Length::Fill)
         .clip(true),
+        reset_btn(index, modifier),
         icon_btn(circle_icon, EditMsg::ToggleEnabled(index).into()),
         icon_btn(
             include_bytes!("../../assets/icons/close.svg"),
@@ -168,10 +198,10 @@ fn card<'a>(
 
     let card_area = mouse_area(
         container(card_col)
-            .style(if is_active {
-                modifier_active_card_style
-            } else {
-                modifier_card_style
+            .style(match (is_active, modifier.enabled) {
+                (_, false) => modifier_disabled_card_style,
+                (true, true) => modifier_active_card_style,
+                (false, true) => modifier_card_style,
             })
             .padding([6.0, PAD])
             .width(Length::Fill),

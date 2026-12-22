@@ -84,6 +84,7 @@ pub enum EditMsg {
     ResetCrop(usize),
     NudgeCrop(f32, f32),
     AddTextAt(f32, f32),
+    ResetModifier(usize),
 }
 
 pub struct EditState {
@@ -328,6 +329,14 @@ fn update_inner(
         EditMsg::ToggleExpanded(i) => {
             if let Some(m) = program.modifiers_mut().get_mut(i) {
                 m.expanded = !m.expanded;
+            }
+        }
+        EditMsg::ResetModifier(i) => {
+            if let Some(m) = program.modifiers_mut().get_mut(i)
+                && m.kind.can_reset()
+            {
+                m.kind = m.kind.defaults();
+                program.mark_dirty();
             }
         }
         EditMsg::ToggleEnabled(i) => {

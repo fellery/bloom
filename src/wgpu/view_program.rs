@@ -184,6 +184,7 @@ pub struct ViewProgram {
     pub modifiers: Arc<Vec<Modifier>>,
     pub crop_tool_active: bool,
     pub crop_ratio: crate::modifiers::kinds::CropRatio,
+    show_original: bool,
     pub selected_modifier: Option<usize>,
     dirty: Arc<std::sync::atomic::AtomicBool>,
     pre_clear_gpu: Arc<std::sync::atomic::AtomicBool>,
@@ -244,6 +245,7 @@ impl Default for ViewProgram {
             modifiers: Arc::new(Vec::new()),
             crop_tool_active: false,
             crop_ratio: crate::modifiers::kinds::CropRatio::Free,
+            show_original: false,
             selected_modifier: None,
             dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             pre_clear_gpu: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -662,7 +664,26 @@ impl ViewProgram {
         })
     }
 
+    pub fn show_original(&self) -> bool {
+        self.show_original
+    }
+
+    pub fn set_show_original(&mut self, on: bool) {
+        if self.show_original == on {
+            return;
+        }
+        self.show_original = on;
+        self.mark_dirty();
+        if self.fit_active {
+            self.fit();
+        }
+        self.clamp_offset();
+    }
+
     fn displayed_modifiers(&self) -> Arc<Vec<Modifier>> {
+        if self.show_original {
+            return Arc::new(Vec::new());
+        }
         match self.crop_edit_target() {
             Some(from) => Arc::new(Self::widen_crops_from(&self.modifiers, from)),
             None => self.modifiers.clone(),

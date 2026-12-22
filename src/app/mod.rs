@@ -147,6 +147,7 @@ pub enum Message {
     CursorMoved(Vec2),
     CursorWindow(Vec2),
     OsScale(f32),
+    ShowOriginal(bool),
     OpenContextMenu(Vec2),
     CloseContextMenu,
     PanStarted,
@@ -444,6 +445,7 @@ impl App {
             }
             Message::CursorWindow(pos) => self.cursor_window = pos,
             Message::OsScale(scale) => self.os_scale = scale,
+            Message::ShowOriginal(on) => self.program.set_show_original(on),
             Message::OpenContextMenu(pos) => {
                 self.picked_color = self.program.color_at_window(self.cursor_window);
                 self.program.set_cursor_from_window(self.cursor_window);
@@ -708,6 +710,21 @@ impl App {
                 Task::done(Message::MediaSelected(path))
             }
             Event::Window(window::Event::Rescaled(scale)) => Task::done(Message::OsScale(scale)),
+            Event::Window(window::Event::Unfocused) if self.program.show_original() => {
+                Task::done(Message::ShowOriginal(false))
+            }
+            Event::Keyboard(keyboard::Event::KeyReleased {
+                physical_key: Physical::Code(code),
+                ..
+            }) if self.program.show_original()
+                && self
+                    .config
+                    .keymap
+                    .binding_for(&Action::ShowOriginal)
+                    .is_some_and(|b| b.code == code) =>
+            {
+                Task::done(Message::ShowOriginal(false))
+            }
             Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Back)) => {
                 Task::done(Message::Previous)
             }
@@ -790,6 +807,7 @@ impl App {
             Some(Action::ToggleInfoPanel) => Task::done(Message::ToggleInfoColumn),
             Some(Action::ToggleEditPanel) => Task::done(Message::ToggleEditPanel),
             Some(Action::ToggleCheckerboard) => Task::done(Message::ToggleCheckerboard),
+            Some(Action::ShowOriginal) => Task::done(Message::ShowOriginal(true)),
             Some(Action::TogglePixelGrid) => Task::done(Message::TogglePixelGrid),
             Some(Action::ToggleBottomBar) => Task::done(Message::ToggleBottomBar),
             Some(Action::OpenMedia) => Task::done(Message::SelectMedia),
@@ -1311,6 +1329,101 @@ mod tests {
             other => panic!("selected {other:?}, not the new text"),
         }
         assert_eq!(app.edit.selected_tool, Tool::Text);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_card_reset_restores_the_defaults_and_keeps_the_card_as_it_was() {
+        use crate::modifiers::{ModifierKind, ModifierParam, ModifierType};
+        let dir = folder("cardreset", &["a.png"]);
+        let mut app = app();
+        open(&mut app, dir.join("a.png"), image(40, 30));
+        let _ = app.update(EditMsg::Add(ModifierType::Exposure).into());
+        let i = app.program.modifiers.len() - 1;
+        assert!(
+            !app.program.modifiers[i].kind.can_reset(),
+            "a fresh card offers a reset"
+        );
+        let _ = app.update(EditMsg::Update(i, ModifierParam::Exposure(2.0)).into());
+        let _ = app.update(EditMsg::ToggleEnabled(i).into());
+        assert!(app.program.modifiers[i].kind.can_reset());
+        let _ = app.update(EditMsg::ResetModifier(i).into());
+        let m = &app.program.modifiers[i];
+        assert!(matches!(&m.kind, ModifierKind::Exposure(e) if e.exposure == 0.0));
+        assert!(!m.enabled, "the reset switched the card back on");
+
+        for t in [
+            ModifierType::Drawing,
+            ModifierType::Text,
+            ModifierType::Crop,
+        ] {
+            let mut kind = ModifierKind::from(t.clone());
+            kind.apply_param(ModifierParam::TextContent("hi".into()), None);
+            kind.apply_param(ModifierParam::DrawingStrokeStart([0.5, 0.5]), None);
+            kind.apply_param(ModifierParam::CropX(5.0), Some((40, 30)));
+            assert!(
+                !kind.can_reset(),
+                "{t:?} offers a reset that would throw away work"
+            );
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn holding_backslash_shows_the_image_without_its_edits() {
+        use crate::modifiers::kinds::Crop;
+        use crate::modifiers::{Modifier, ModifierKind};
+        use keyboard::key::Code;
+        let dir = folder("original", &["a.png"]);
+        let mut app = app();
+        open(&mut app, dir.join("a.png"), image(400, 300));
+        app.program
+            .modifiers_mut()
+            .push(Modifier::new(ModifierKind::Crop(Crop {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 100.0,
+            })));
+        assert_eq!(
+            app.program.effective_display_size(),
+            Vec2::new(100.0, 100.0)
+        );
+        let none = keyboard::Modifiers::empty();
+        for msg in messages(app.handle_key(Physical::Code(Code::Backslash), none)) {
+            let _ = app.update(msg);
+        }
+        assert_eq!(
+            app.program.effective_display_size(),
+            Vec2::new(400.0, 300.0),
+            "the crop still applied"
+        );
+        let release = Event::Keyboard(keyboard::Event::KeyReleased {
+            key: keyboard::Key::Unidentified,
+            modified_key: keyboard::Key::Unidentified,
+            physical_key: Physical::Code(Code::Backslash),
+            location: keyboard::Location::Standard,
+            modifiers: none,
+        });
+        for msg in messages(app.handle_event(release)) {
+            let _ = app.update(msg);
+        }
+        assert_eq!(
+            app.program.effective_display_size(),
+            Vec2::new(100.0, 100.0),
+            "letting go left it on"
+        );
+
+        for msg in messages(app.handle_key(Physical::Code(Code::Backslash), none)) {
+            let _ = app.update(msg);
+        }
+        for msg in messages(app.handle_event(Event::Window(window::Event::Unfocused))) {
+            let _ = app.update(msg);
+        }
+        assert!(
+            !app.program.show_original(),
+            "switching windows left it stuck on"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

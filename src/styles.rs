@@ -497,6 +497,20 @@ pub fn modifier_active_card_style(theme: &Theme) -> container::Style {
     }
 }
 
+pub fn modifier_disabled_card_style(theme: &Theme) -> container::Style {
+    let palette = theme.extended_palette();
+    container::Style {
+        background: Some(Background::Color(palette.background.weakest.color)),
+        text_color: Some(palette.background.base.text.scale_alpha(0.45)),
+        border: Border {
+            color: line(theme),
+            width: HAIRLINE,
+            radius: radius().into(),
+        },
+        ..Default::default()
+    }
+}
+
 pub fn modifier_drop_indicator_style(theme: &Theme) -> container::Style {
     let palette = theme.extended_palette();
     container::Style {

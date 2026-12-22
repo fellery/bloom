@@ -15,7 +15,7 @@
     "title": "Editing",
     "section": "Using bloom",
     "url": "editing.html",
-    "text": "editing non-destructive modifier stack add reorder drag remove retune double-click reset default compound edit panel toggle e on-canvas tools select crop nudge arrows ratio reset draw text brush size preview is export never touch file ctrl scroll adjust value escape restore shift keep proportions aspect ratio ctrl from center enter apply esc cancel stop typing new text box click word jump line up down"
+    "text": "editing non-destructive modifier stack add reorder drag remove retune reset compare original before after hold backslash double-click reset default compound edit panel toggle e on-canvas tools select crop nudge arrows ratio reset draw text brush size preview is export never touch file ctrl scroll adjust value escape restore shift keep proportions aspect ratio ctrl from center enter apply esc cancel stop typing new text box click word jump line up down"
   },
   {
     "title": "Info panel",
@@ -39,7 +39,7 @@
     "title": "Keyboard shortcuts",
     "section": "Reference",
     "url": "shortcuts.html",
-    "text": "keyboard shortcuts rebindable preferences navigation next previous image toggle fullscreen open media copy paste export tools select crop draw text brush size playback play pause frame first last mute view zoom in out plus minus numpad cursor fit to viewport focus zoom entry ui scale rotate cw ccw toggle info panel edit panel checkerboard pixel grid bottom bar ctrl space home end escape esc enter apply cancel crop nudge arrows ratio aspect square 1:1 4:5 16:9 reset leave fullscreen close menu stop typing"
+    "text": "keyboard shortcuts rebindable preferences navigation next previous image toggle fullscreen open media copy paste export tools select crop draw text brush size playback play pause frame first last mute view show original before after compare zoom in out plus minus numpad cursor fit to viewport focus zoom entry ui scale rotate cw ccw toggle info panel edit panel checkerboard pixel grid bottom bar ctrl space home end escape esc enter apply cancel crop nudge arrows ratio aspect square 1:1 4:5 16:9 reset leave fullscreen close menu stop typing"
   },
   {
     "title": "Mouse",
