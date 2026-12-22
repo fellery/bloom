@@ -246,13 +246,18 @@ impl ViewProgram {
     }
 
     fn reset_crop_to_image(&mut self) {
-        let size = self.image_size;
-        for m in self.modifiers_mut() {
-            if let Some(crop) = m.kind.as_crop_mut() {
+        for i in 0..self.modifiers.len() {
+            if self.modifiers[i].kind.as_crop().is_none() {
+                continue;
+            }
+            let Some((w, h)) = self.stage_input_size(i) else {
+                continue;
+            };
+            if let Some(crop) = self.modifiers_mut()[i].kind.as_crop_mut() {
                 crop.x = 0.0;
                 crop.y = 0.0;
-                crop.width = size.x;
-                crop.height = size.y;
+                crop.width = w as f32;
+                crop.height = h as f32;
             }
         }
     }
@@ -548,6 +553,12 @@ impl ViewProgram {
     pub fn crop_overlay_bounds(&self, crop_idx: usize) -> Option<(f32, f32)> {
         self.stage_input_size(crop_idx)
             .map(|(w, h)| (w as f32, h as f32))
+    }
+
+    pub fn crop_overlay_rect(&self, crop_idx: usize) -> Option<(f32, f32, f32, f32)> {
+        let crop = self.modifiers.get(crop_idx)?.kind.as_crop()?;
+        let (w, h) = self.stage_input_size(crop_idx)?;
+        Some(crop.rect_in(ImageSpec::new(w, h)))
     }
 
     pub fn active_trim(&self, duration: Duration) -> Option<(Duration, Duration)> {
@@ -3010,5 +3021,64 @@ mod eyedropper_crop_tests {
                 "{label}: the loupe centered on source pixel {MARK:?} shows {got:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod crop_stage_space_tests {
+    use super::*;
+    use crate::modifiers::ModifierKind;
+    use crate::modifiers::kinds::{Crop, Resize, ResizeFilter, ResizeMode};
+
+    fn resize_pct(pct: f32) -> Modifier {
+        Modifier::new(ModifierKind::Resize(Resize {
+            mode: ResizeMode::Percent,
+            width: pct,
+            height: pct,
+            filter: ResizeFilter::Lanczos,
+            lock_aspect: true,
+        }))
+    }
+
+    fn crop(x: f32, y: f32, w: f32, h: f32) -> Modifier {
+        Modifier::new(ModifierKind::Crop(Crop {
+            x,
+            y,
+            width: w,
+            height: h,
+        }))
+    }
+
+    fn crop_at(p: &ViewProgram, i: usize) -> (f32, f32, f32, f32) {
+        let c = p.modifiers[i].kind.as_crop().expect("a crop");
+        (c.x, c.y, c.width, c.height)
+    }
+
+    #[test]
+    fn a_new_image_resets_each_crop_to_the_size_it_receives() {
+        let mut p = ViewProgram::default();
+        p.modifiers_mut().push(resize_pct(50.0));
+        p.modifiers_mut().push(crop(10.0, 10.0, 100.0, 100.0));
+        p.set_image(ImageData::new(vec![0u8; 4000 * 3000 * 4], 4000, 3000));
+        assert_eq!(
+            crop_at(&p, 1),
+            (0.0, 0.0, 2000.0, 1500.0),
+            "a crop after a 50% resize receives 2000x1500, so that is its full size"
+        );
+    }
+
+    #[test]
+    fn the_crop_overlay_shows_the_rect_the_renderer_uses() {
+        let mut p = ViewProgram::default();
+        p.set_image(ImageData::new(vec![0u8; 4000 * 3000 * 4], 4000, 3000));
+        p.modifiers_mut().push(resize_pct(100.0));
+        p.modifiers_mut().push(crop(0.0, 0.0, 4000.0, 3000.0));
+        p.modifiers_mut()[0] = resize_pct(50.0);
+        assert_eq!(
+            p.crop_overlay_rect(1),
+            Some((0.0, 0.0, 2000.0, 1500.0)),
+            "after the resize shrank to 50%, the crop's stored 4000x3000 is clamped \
+             to 2000x1500 when rendered, and the overlay must draw that"
+        );
     }
 }

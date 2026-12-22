@@ -88,18 +88,14 @@ pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
             .program
             .crop_overlay_bounds(crop_idx)
             .unwrap_or((img_w, img_h));
+        let (x, y, w, h) = ctx.program.crop_overlay_rect(crop_idx).unwrap_or((
+            crop.x,
+            crop.y,
+            crop.width,
+            crop.height,
+        ));
         layers.push(
-            CropOverlay::new(
-                ctx.program.clone(),
-                crop_idx,
-                crop.x,
-                crop.y,
-                crop.width,
-                crop.height,
-                stage_w,
-                stage_h,
-            )
-            .into(),
+            CropOverlay::new(ctx.program.clone(), crop_idx, x, y, w, h, stage_w, stage_h).into(),
         );
     }
 
