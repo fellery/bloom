@@ -6,6 +6,10 @@
 //! Config edits are staged in `editing_config` rather than applied live, so
 //! the preferences panel can be cancelled, and `config_dirty` marks when the
 //! committed version needs writing to disk.
+//!
+//! A new canvas is a blank white image opened like a clipboard paste: it
+//! belongs to no folder, and the draw tool is picked so it is ready to doodle
+//! on. Its size is CANVAS_SIZE, and Crop or Resize change it like any image.
 
 mod edit;
 mod history;
@@ -13,6 +17,8 @@ mod transport;
 
 pub use edit::{EditMsg, EditState, Tool};
 pub use transport::{SPEEDS, Speed, TransportMsg, TransportState};
+
+const CANVAS_SIZE: (u32, u32) = (1920, 1080);
 
 pub const TRASH: &str = if cfg!(windows) {
     "Recycle Bin"
@@ -156,6 +162,7 @@ pub enum Message {
     OpenUrl(&'static str),
     Preference(PreferenceMessage),
     ClipboardLoaded(MediaData),
+    NewCanvas,
     CursorMoved(Vec2),
     CursorWindow(Vec2),
     OsScale(f32),
@@ -369,15 +376,17 @@ impl App {
                     return self.maybe_request_histogram();
                 }
             }
-            Message::ClipboardLoaded(media) => {
-                self.loading = None;
-                self.pending_media = None;
-                self.load_generation = self.load_generation.wrapping_add(1);
-                self.gallery.detach();
-                if let Err(e) = self.apply_media(media) {
-                    return Task::done(Message::Notify(Notification::error(e)));
-                }
-                return self.maybe_request_histogram();
+            Message::ClipboardLoaded(media) => return self.show_detached(media),
+            Message::NewCanvas => {
+                let (w, h) = CANVAS_SIZE;
+                let blank = crate::wgpu::media::image_data::ImageData::new(
+                    vec![255; (w * h * 4) as usize],
+                    w,
+                    h,
+                );
+                return self
+                    .show_detached(MediaData::Image(Box::new(blank)))
+                    .chain(Task::done(EditMsg::SelectTool(Tool::Draw).into()));
             }
             Message::Transport(msg) => {
                 if matches!(msg, TransportMsg::CommitVolume | TransportMsg::ToggleMute) {
@@ -867,6 +876,17 @@ impl App {
         Some((index, duration, (frac(start), frac(end))))
     }
 
+    fn show_detached(&mut self, media: MediaData) -> Task<Message> {
+        self.loading = None;
+        self.pending_media = None;
+        self.load_generation = self.load_generation.wrapping_add(1);
+        self.gallery.detach();
+        if let Err(e) = self.apply_media(media) {
+            return Task::done(Message::Notify(Notification::error(e)));
+        }
+        self.maybe_request_histogram()
+    }
+
     fn suggested_export_name(&self, ext: &str) -> String {
         self.gallery
             .current()
@@ -979,6 +999,7 @@ impl App {
                 Task::none()
             }
             Some(Action::PasteFromClipboard) => tasks::load_from_clipboard(),
+            Some(Action::NewCanvas) => Task::done(Message::NewCanvas),
             Some(Action::ZoomIn) => Task::done(Message::ScaleUp(self.zoom_anchor())),
             Some(Action::ZoomOut) => Task::done(Message::ScaleDown(self.zoom_anchor())),
             Some(Action::ZoomFit) => Task::done(Message::Fit),
@@ -2068,6 +2089,22 @@ mod tests {
             app.program.current_image().is_none(),
             "a.png is still described while its pixels are gone and b.png is in the title"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_canvas_is_blank_white_detached_and_ready_to_draw() {
+        let dir = folder("new-canvas", &["a.png"]);
+        let mut app = app();
+        open(&mut app, dir.join("a.png"), image(4, 4));
+        for msg in messages(app.update(Message::NewCanvas)) {
+            let _ = app.update(msg);
+        }
+        let shown = app.program.current_image().unwrap();
+        assert_eq!((shown.width, shown.height), CANVAS_SIZE);
+        assert!(shown.pixels_snapshot().iter().all(|&p| p == 255));
+        assert_eq!(app.gallery.current(), None, "a.png is not what is shown");
+        assert_eq!(app.edit.selected_tool, Tool::Draw);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

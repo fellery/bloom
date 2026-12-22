@@ -188,6 +188,7 @@ pub fn view<'a>(
                     column![
                         menu_item("Preferences", Message::TogglePreferences),
                         menu_separator(),
+                        menu_item("New canvas", Message::NewCanvas),
                         menu_item_enabled("Export", Message::ExportImage, has_image),
                         menu_item_enabled("Export frame", Message::ExportFrame, is_animation),
                     ]

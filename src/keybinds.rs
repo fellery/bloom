@@ -27,6 +27,7 @@ pub enum Action {
     ToggleFullscreen,
     FocusScale,
     PasteFromClipboard,
+    NewCanvas,
     ZoomIn,
     ZoomOut,
     ZoomFit,
@@ -105,6 +106,7 @@ impl Action {
             Self::ToggleFullscreen => "Toggle fullscreen".into(),
             Self::FocusScale => "Focus zoom entry".into(),
             Self::PasteFromClipboard => "Paste from clipboard".into(),
+            Self::NewCanvas => "New canvas".into(),
             Self::ZoomIn => "Zoom in".into(),
             Self::ZoomOut => "Zoom out".into(),
             Self::ZoomFit => "Fit to viewport".into(),
@@ -155,6 +157,7 @@ impl Action {
             Self::ToggleFullscreen => "Switch between windowed and fullscreen mode",
             Self::FocusScale => "Focus the zoom percentage entry field",
             Self::PasteFromClipboard => "Load an image from the clipboard",
+            Self::NewCanvas => "Start a blank white canvas to draw on",
             Self::ZoomIn => "Increase zoom level",
             Self::ZoomOut => "Decrease zoom level",
             Self::ZoomFit => "Fit the image to the viewport",
@@ -206,6 +209,7 @@ impl Action {
             | Self::Previous
             | Self::ToggleFullscreen
             | Self::PasteFromClipboard
+            | Self::NewCanvas
             | Self::OpenMedia
             | Self::CopyImage
             | Self::ExportImage
@@ -262,6 +266,7 @@ impl Action {
             Action::OpenMedia,
             Action::CopyImage,
             Action::PasteFromClipboard,
+            Action::NewCanvas,
             Action::ExportImage,
             Action::MoveToTrash,
             Action::CopyEdits,
@@ -605,6 +610,7 @@ impl Default for Keymap {
         m.insert(Action::ToggleFullscreen, n(key::Code::KeyF));
         m.insert(Action::FocusScale, n(key::Code::KeyZ));
         m.insert(Action::PasteFromClipboard, c(key::Code::KeyV));
+        m.insert(Action::NewCanvas, c(key::Code::KeyN));
         let cs = |code| KeyBinding {
             ctrl: true,
             shift: true,
@@ -724,6 +730,7 @@ pub(crate) struct KeymapFile {
     pub toggle_fullscreen: Option<String>,
     pub focus_scale: Option<String>,
     pub paste_from_clipboard: Option<String>,
+    pub new_canvas: Option<String>,
     pub zoom_in: Option<String>,
     pub zoom_out: Option<String>,
     pub zoom_fit: Option<String>,
@@ -790,6 +797,7 @@ impl From<&Keymap> for KeymapFile {
             toggle_fullscreen: bind(Action::ToggleFullscreen),
             focus_scale: bind(Action::FocusScale),
             paste_from_clipboard: bind(Action::PasteFromClipboard),
+            new_canvas: bind(Action::NewCanvas),
             zoom_in: bind(Action::ZoomIn),
             zoom_out: bind(Action::ZoomOut),
             zoom_fit: bind(Action::ZoomFit),
@@ -851,6 +859,7 @@ impl From<KeymapFile> for Keymap {
             (f.toggle_fullscreen, Action::ToggleFullscreen),
             (f.focus_scale, Action::FocusScale),
             (f.paste_from_clipboard, Action::PasteFromClipboard),
+            (f.new_canvas, Action::NewCanvas),
             (f.zoom_in, Action::ZoomIn),
             (f.zoom_out, Action::ZoomOut),
             (f.zoom_fit, Action::ZoomFit),
