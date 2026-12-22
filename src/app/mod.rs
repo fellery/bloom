@@ -9,7 +9,8 @@
 //!
 //! A new canvas is a blank white image opened like a clipboard paste: it
 //! belongs to no folder, and the draw tool is picked so it is ready to doodle
-//! on. Its size is CANVAS_SIZE, and Crop or Resize change it like any image.
+//! on with a black 10px pen. Its size is CANVAS_SIZE, and Crop or Resize
+//! change it like any image.
 
 mod edit;
 mod history;
@@ -18,7 +19,7 @@ mod transport;
 pub use edit::{EditMsg, EditState, Tool};
 pub use transport::{SPEEDS, Speed, TransportMsg, TransportState};
 
-const CANVAS_SIZE: (u32, u32) = (1920, 1080);
+const CANVAS_SIZE: (u32, u32) = (1080, 1080);
 
 pub const TRASH: &str = if cfg!(windows) {
     "Recycle Bin"
@@ -379,6 +380,8 @@ impl App {
             Message::ClipboardLoaded(media) => return self.show_detached(media),
             Message::NewCanvas => {
                 let (w, h) = CANVAS_SIZE;
+                self.edit.pen.color = [0.0; 3];
+                self.edit.pen.size = 10.0;
                 let blank = crate::wgpu::media::image_data::ImageData::new(
                     vec![255; (w * h * 4) as usize],
                     w,
@@ -2105,6 +2108,7 @@ mod tests {
         assert!(shown.pixels_snapshot().iter().all(|&p| p == 255));
         assert_eq!(app.gallery.current(), None, "a.png is not what is shown");
         assert_eq!(app.edit.selected_tool, Tool::Draw);
+        assert_eq!((app.edit.pen.color, app.edit.pen.size), ([0.0; 3], 10.0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
