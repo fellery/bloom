@@ -606,7 +606,7 @@ fn rendering_pane<'a>(pending: &'a Config, theme: &Theme) -> Element<'a, Message
     let quality = vec![
         setting(
             "Zoom out filtering",
-            "Trilinear mipmapping, pre-averages the image at smaller sizes to reduce aliasing (uses ~33% more VRAM, restart required)",
+            "Trilinear mipmapping, pre-averages the image at smaller sizes to reduce aliasing (uses about 33% more VRAM; applies from the next image you open)",
             toggler(pending.mipmap_zoom_out)
                 .on_toggle(|v| Message::Preference(PreferenceMessage::SetMipmapZoomOut(v)))
                 .into(),

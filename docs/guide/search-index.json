@@ -9,7 +9,7 @@
     "title": "Getting started",
     "section": "Overview",
     "url": "getting-started.html",
-    "text": "getting started open file drag and drop drag drop open dialog ctrl o paste ctrl v clipboard command line bloom path argument default viewer open with file association folder navigation next previous right left arrow alphabetical sorted wrap around in folder position remember last media launch empty"
+    "text": "getting started open file drag and drop drag drop open dialog ctrl o paste ctrl v clipboard command line bloom path argument default viewer open with file association folder navigation next previous right left arrow alphabetical sorted wrap around in folder position remember last media launch empty unlisted extension paste clipboard outside folder sorted name"
   },
   {
     "title": "Editing",
@@ -33,7 +33,7 @@
     "title": "Preferences",
     "section": "Using bloom",
     "url": "preferences.html",
-    "text": "preferences settings appearance theme rounded corners window decorations always on top ui scale playback quality autoplay loop animations loop video remember last media zoom out filtering mipmapping zoom in filtering bilinear pixel grid pixel preview size keybindings rebind about version license config.toml appdata config directory windows macos linux reset defaults"
+    "text": "preferences settings appearance theme rounded corners window decorations always on top ui scale playback quality autoplay loop animations loop video remember last media zoom out filtering mipmapping zoom in filtering bilinear pixel grid pixel preview size keybindings rebind about version license config.toml appdata config directory windows macos linux reset defaults config.toml.bak backup invalid settings ignored hand edit"
   },
   {
     "title": "Keyboard shortcuts",
@@ -51,7 +51,7 @@
     "title": "Supported formats",
     "section": "Reference",
     "url": "formats.html",
-    "text": "supported formats 83 animated png apng apple icon icns audio planned mp3 wav flac bmp bitmap dds dicom dcm medical eps postscript ghostscript farbfeld fits astronomy gif gimp xcf hdr radiance heic heif ico jpeg jpg jpeg 2000 jp2 jpeg xl jxl krita kra ktx2 openexr exr photoshop psd psb png portable bitmap pbm pgm ppm qoi camera raw cr2 cr3 nef arw dng svg tga targa tiff tif video mp4 mov mkv webm webp builds default heif minimal"
+    "text": "supported formats 83 animated png apng apple icon icns audio planned mp3 wav flac bmp bitmap dds dicom dcm medical eps postscript ghostscript farbfeld fits astronomy gif gimp xcf hdr radiance heic heif ico jpeg jpg jpeg 2000 jp2 jpeg xl jxl krita kra ktx2 openexr exr photoshop psd psb png portable bitmap pbm pgm ppm qoi camera raw cr2 cr3 nef arw dng svg tga targa tiff tif video mp4 mov mkv webm webp builds default heif minimal uastc basislz etc1s bounding box offsets opacity orientation upright"
   },
   {
     "title": "Modifiers",

@@ -1,5 +1,5 @@
 <div align="center">
-  <a href="https://github.com/nnmarcoo/bloom/releases/latest"><img src="assets/logo/banner.png" width="200" alt="bloom"></a>
+  <a href="https://github.com/fellery/bloom/releases/latest"><img src="assets/logo/banner.png" width="200" alt="bloom"></a>
   <br><br>
   <p><em>a hardware-accelerated media viewer built with Rust</em></p>
 
@@ -22,7 +22,7 @@ Bloom is a fast, lightweight media viewer with GPU-accelerated rendering and a w
 - **Broad format support:** dozens of image formats plus animation (GIF, APNG, WebP) and video (MP4, MOV, MKV, WebM, and more) with audio, scrubbing, and frame stepping
 - **Non-destructive modifiers:** 26 stackable effects, from color correction (levels, exposure, vibrance, and more) to blur (Gaussian, motion), halftone, grain, pixel sort at any angle, and geometry (crop, resize, trim)
 - **Draw and text tools:** paint freehand brush strokes and place text directly on the canvas
-- **Export:** PNG, JPEG, or WebP with crop, rotation, and modifiers applied
+- **Export:** PNG, JPEG, or WebP for stills, GIF or APNG for animations, and MP4, MKV, or MOV for video, with every modifier applied
 - **Gallery:** browse every image in a folder, and open files by drag and drop or clipboard paste
 - **Info panel:** dimensions, EXIF, RGB histogram, and pixel color under the cursor
 - **Themes:** 22 built-in, including Catppuccin, Tokyo Night, Nord, and Gruvbox
@@ -40,25 +40,25 @@ Bloom is a fast, lightweight media viewer with GPU-accelerated rendering and a w
     <tr><td>BMP</td><td><code>.bmp</code></td><td></td></tr>
     <tr><td>DDS</td><td><code>.dds</code></td><td>BC1–BC7 and uncompressed</td></tr>
     <tr><td>DICOM</td><td><code>.dcm</code> <code>.dicom</code></td><td>Medical imaging, first frame</td></tr>
-    <tr><td>EPS / PostScript</td><td><code>.eps</code> <code>.ps</code> <code>.epsf</code></td><td>Requires Ghostscript on PATH</td></tr>
+    <tr><td>EPS / PostScript</td><td><code>.eps</code> <code>.ps</code> <code>.epsf</code></td><td>Cropped to the bounding box; requires Ghostscript on PATH</td></tr>
     <tr><td>Farbfeld</td><td><code>.ff</code></td><td></td></tr>
-    <tr><td>FITS</td><td><code>.fits</code> <code>.fit</code> <code>.fts</code></td><td>Astronomy imaging; linear normalized to greyscale</td></tr>
+    <tr><td>FITS</td><td><code>.fits</code> <code>.fit</code> <code>.fts</code> <code>.fits.fz</code></td><td>Astronomy imaging, including tile-compressed files; stretched linearly to grayscale</td></tr>
     <tr><td>GIF</td><td><code>.gif</code></td><td>Animated</td></tr>
-    <tr><td>GIMP</td><td><code>.xcf</code></td><td>Layers composited top-to-bottom</td></tr>
+    <tr><td>GIMP</td><td><code>.xcf</code></td><td>Visible layers composited with their offsets and opacity; blend modes are not applied</td></tr>
     <tr><td>HDR (Radiance)</td><td><code>.hdr</code></td><td>Tonemapped (Reinhard)</td></tr>
     <tr><td>HEIC / HEIF</td><td><code>.heic</code> <code>.heif</code></td><td>In default/<code>-heif</code> downloads; <code>--features heif</code> from source</td></tr>
     <tr><td>ICO</td><td><code>.ico</code></td><td>Largest available size</td></tr>
-    <tr><td>JPEG</td><td><code>.jpg</code> <code>.jpeg</code></td><td></td></tr>
+    <tr><td>JPEG</td><td><code>.jpg</code> <code>.jpeg</code></td><td>Turned upright by its EXIF orientation</td></tr>
     <tr><td>JPEG 2000</td><td><code>.jp2</code> <code>.j2k</code> <code>.j2c</code> <code>.jpx</code></td><td></td></tr>
     <tr><td>JPEG XL</td><td><code>.jxl</code></td><td></td></tr>
     <tr><td>Krita</td><td><code>.kra</code></td><td>Merged composite, no layers</td></tr>
-    <tr><td>KTX2</td><td><code>.ktx2</code></td><td>Basis Universal and uncompressed</td></tr>
+    <tr><td>KTX2</td><td><code>.ktx2</code></td><td>UASTC and uncompressed 8-bit; BasisLZ (ETC1S) is not supported</td></tr>
     <tr><td>OpenEXR</td><td><code>.exr</code></td><td>Tonemapped (Reinhard)</td></tr>
     <tr><td>Photoshop</td><td><code>.psd</code> <code>.psb</code></td><td>Merged composite, no layers</td></tr>
     <tr><td>PNG</td><td><code>.png</code></td><td></td></tr>
     <tr><td>Portable bitmap</td><td><code>.pbm</code> <code>.pgm</code> <code>.ppm</code></td><td></td></tr>
     <tr><td>QOI</td><td><code>.qoi</code></td><td></td></tr>
-    <tr><td>RAW</td><td><code>.ari</code> <code>.arw</code> <code>.cr2</code> <code>.cr3</code> <code>.crm</code> <code>.crw</code> <code>.dcr</code> <code>.dcs</code> <code>.dng</code> <code>.erf</code> <code>.fff</code> <code>.iiq</code> <code>.kdc</code> <code>.mef</code> <code>.mos</code> <code>.mrw</code> <code>.nef</code> <code>.nrw</code> <code>.orf</code> <code>.ori</code> <code>.pef</code> <code>.qtk</code> <code>.raf</code> <code>.raw</code> <code>.rwl</code> <code>.rw2</code> <code>.srw</code> <code>.x3f</code> <code>.3fr</code></td><td>Camera RAW; not all models supported</td></tr>
+    <tr><td>RAW</td><td><code>.ari</code> <code>.arw</code> <code>.cr2</code> <code>.cr3</code> <code>.crm</code> <code>.crw</code> <code>.dcr</code> <code>.dcs</code> <code>.dng</code> <code>.erf</code> <code>.fff</code> <code>.iiq</code> <code>.kdc</code> <code>.mef</code> <code>.mos</code> <code>.mrw</code> <code>.nef</code> <code>.nrw</code> <code>.orf</code> <code>.ori</code> <code>.pef</code> <code>.qtk</code> <code>.raf</code> <code>.raw</code> <code>.rwl</code> <code>.rw2</code> <code>.srw</code> <code>.x3f</code> <code>.3fr</code></td><td>Camera RAW, turned upright by its orientation; not all models supported</td></tr>
     <tr><td>SVG</td><td><code>.svg</code> <code>.svgz</code></td><td>Rasterized at native size</td></tr>
     <tr><td>TGA</td><td><code>.tga</code></td><td></td></tr>
     <tr><td>TIFF</td><td><code>.tif</code> <code>.tiff</code></td><td>No 64-bit float</td></tr>
@@ -69,7 +69,7 @@ Bloom is a fast, lightweight media viewer with GPU-accelerated rendering and a w
 
 ## Download
 
-Prebuilt [releases](https://github.com/nnmarcoo/bloom/releases/latest) come in three flavors per platform. Pick based on which formats you need:
+Prebuilt [releases](https://github.com/fellery/bloom/releases/latest) come in three flavors per platform. Pick based on which formats you need:
 
 | Download | Includes | Size |
 | --- | --- | --- |
@@ -137,4 +137,4 @@ Requires a GPU with WebGPU support. On Windows, DX12 is used by default.
 
 ## Privacy
 
-Bloom is entirely local. No telemetry, no analytics, no network requests — ever. Your files stay on your machine.
+Bloom is entirely local. It has no telemetry or analytics and makes no network requests. Your files stay on your machine.

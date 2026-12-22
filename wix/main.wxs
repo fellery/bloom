@@ -39,8 +39,8 @@
         <Icon Id='ProductICO' SourceFile='assets\logo\bloom.ico'/>
         <Property Id='ARPPRODUCTICON' Value='ProductICO'/>
         <Property Id='ARPCOMMENTS' Value='A hardware accelerated image viewer'/>
-        <Property Id='ARPURLINFOABOUT' Value='https://github.com/nnmarcoo/bloom'/>
-        <Property Id='ARPHELPLINK' Value='https://github.com/nnmarcoo/bloom/issues'/>
+        <Property Id='ARPURLINFOABOUT' Value='https://github.com/fellery/bloom'/>
+        <Property Id='ARPHELPLINK' Value='https://github.com/fellery/bloom/issues'/>
 
         <Property Id='LAUNCHAPP' Value='1'/>
         <Property Id='WIXUI_INSTALLDIR' Value='APPLICATIONFOLDER'/>

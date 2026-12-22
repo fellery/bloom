@@ -8,7 +8,7 @@ an older build, update before reporting.
 ## Reporting a vulnerability
 
 Report privately through GitHub, using **Report a vulnerability** on the
-[Security tab](https://github.com/nnmarcoo/bloom/security/advisories/new). That
+[Security tab](https://github.com/fellery/bloom/security/advisories/new). That
 keeps the report between you and the maintainers until a fix ships.
 
 Please do not open a public issue for a vulnerability.

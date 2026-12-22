@@ -4,7 +4,7 @@ Thanks for taking an interest in Bloom.
 
 ## Requirements
 
-Rust 1.87 or newer, edition 2024. A GPU with WebGPU support is needed to run the
+Rust 1.89 or newer, edition 2024. A GPU with WebGPU support is needed to run the
 app; DX12 is the default backend on Windows.
 
 ## Building
@@ -73,6 +73,14 @@ gigabytes or take minutes. Run them deliberately:
 ```sh
 cargo test --release large_image -- --ignored --nocapture
 ```
+
+## App tests
+
+`App` runs without a window: build one with `App::from_config(Config::default())`
+and drive it through `update()`. The tasks it returns are never run, so tests
+see the state change, not the file dialog or the decode. Under test the config
+has no path on disk, so nothing a test does can overwrite your own
+`config.toml`.
 
 ## Style
 
