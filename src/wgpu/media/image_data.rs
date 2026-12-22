@@ -403,7 +403,16 @@ impl ImageData {
         let mut pixmap = Pixmap::new(width, height)
             .ok_or_else(|| ImageError::IoError(Error::other("SVG dimensions too large")))?;
         resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
-        Ok(Self::new(pixmap.take(), width, height))
+        let mut pixels = pixmap.take();
+        for px in pixels.chunks_exact_mut(4) {
+            let a = px[3] as u32;
+            if a > 0 && a < 255 {
+                for c in &mut px[..3] {
+                    *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+                }
+            }
+        }
+        Ok(Self::new(pixels, width, height))
     }
 
     pub fn load_apng(path: &Path) -> Result<Animation, ImageError> {
@@ -1205,5 +1214,26 @@ mod tests {
                 "{name}: a mid-grey pixel loaded as ({r},{g},{b},{a})"
             );
         }
+    }
+
+    #[test]
+    fn translucent_svg_keeps_its_color() {
+        let path = std::env::temp_dir().join("bloom_translucent.svg");
+        std::fs::write(
+            &path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">
+                <rect width="4" height="4" fill="#ff0000" fill-opacity="0.5"/>
+            </svg>"##,
+        )
+        .unwrap();
+        let img = ImageData::load_svg(&path).expect("load");
+        let _ = std::fs::remove_file(&path);
+        let px = img.pixels_snapshot();
+        let [r, g, b, a] = [px[0], px[1], px[2], px[3]];
+        assert!(
+            r >= 250 && g == 0 && b == 0 && a.abs_diff(128) <= 1,
+            "half-transparent red loaded as ({r},{g},{b},{a}); every other loader \
+             gives straight alpha, so premultiplied red reads as dark red"
+        );
     }
 }
