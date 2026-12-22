@@ -46,6 +46,17 @@ const SHAPES: [(Shape, &str); 4] = [
 
 const FILLS: [(bool, &str); 2] = [(false, "Outline"), (true, "Filled")];
 
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
+pub enum Cap {
+    #[default]
+    Round,
+    Flat,
+}
+
+const CAPS: [(Cap, &str); 2] = [(Cap::Round, "Round"), (Cap::Flat, "Flat")];
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Stroke {
     pub points: Vec<[f32; 2]>,
@@ -60,6 +71,8 @@ pub struct Stroke {
     pub fill: bool,
     #[serde(default)]
     pub radius: f32,
+    #[serde(default)]
+    pub cap: Cap,
 }
 
 fn constrain(shape: Shape, start: [f32; 2], end: [f32; 2], (w, h): (u32, u32)) -> [f32; 2] {
@@ -94,6 +107,7 @@ impl Stroke {
         self.shape.hash(&mut hasher);
         self.fill.hash(&mut hasher);
         hash_f32(self.radius, &mut hasher);
+        self.cap.hash(&mut hasher);
         hasher.finish()
     }
 
@@ -122,6 +136,7 @@ pub struct Pen {
     pub shape: Shape,
     pub fill: bool,
     pub radius: f32,
+    pub cap: Cap,
 }
 
 impl Default for Pen {
@@ -134,6 +149,7 @@ impl Default for Pen {
             shape: Shape::Rect,
             fill: false,
             radius: 0.0,
+            cap: Cap::Round,
         }
     }
 }
@@ -169,6 +185,11 @@ impl Pen {
                 Fmt::num(0).suffix("px"),
                 set(|p, v| p.size = v),
             ));
+        }
+        if shapes && matches!(self.shape, Shape::Line | Shape::Arrow) {
+            col = col.push(picker_row("Ends", &CAPS, self.cap, move |cap| {
+                EditMsg::SetPen(Pen { cap, ..self }).into()
+            }));
         }
         if shapes && self.shape == Shape::Rect {
             col = col.push(value_row(
@@ -243,6 +264,11 @@ impl Drawing {
                 pen.radius
             } else {
                 0.0
+            },
+            cap: if matches!(shape, Shape::Line | Shape::Arrow) {
+                pen.cap
+            } else {
+                Cap::Round
             },
         });
     }
@@ -424,6 +450,22 @@ mod shape_tests {
         }
         let radii: Vec<f32> = d.strokes.iter().map(|s| s.radius).collect();
         assert_eq!(radii, [12.0, 0.0, 0.0]);
+
+        let mut d = Drawing::default();
+        for shape in [Shape::Rect, Shape::Line, Shape::Arrow] {
+            let pen = Pen {
+                shape,
+                cap: Cap::Flat,
+                ..Pen::default()
+            };
+            drag(&mut d, pen, [0.1, 0.1], [0.5, 0.5], false, (100, 100));
+        }
+        let caps: Vec<Cap> = d.strokes.iter().map(|s| s.cap).collect();
+        assert_eq!(
+            caps,
+            [Cap::Round, Cap::Flat, Cap::Flat],
+            "Ends leaked onto a rectangle"
+        );
     }
 
     #[test]

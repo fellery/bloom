@@ -1929,6 +1929,7 @@ mod resize_apron_tests {
         let drawing = || {
             Modifier::new(ModifierKind::Drawing(Drawing {
                 strokes: vec![Stroke {
+                    cap: Default::default(),
                     radius: 0.0,
                     shape: Default::default(),
                     fill: false,
@@ -2015,6 +2016,7 @@ mod resize_apron_tests {
             narrowing_crop(),
             Modifier::new(ModifierKind::Drawing(Drawing {
                 strokes: vec![Stroke {
+                    cap: Default::default(),
                     radius: 0.0,
                     shape: Default::default(),
                     fill: false,
@@ -2083,6 +2085,7 @@ mod resize_apron_tests {
             resize(50.0, ResizeFilter::Bilinear),
             Modifier::new(ModifierKind::Drawing(Drawing {
                 strokes: vec![Stroke {
+                    cap: Default::default(),
                     radius: 0.0,
                     shape: Default::default(),
                     fill: false,

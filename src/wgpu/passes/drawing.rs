@@ -267,6 +267,7 @@ mod tests {
         let drawing = crate::modifiers::kinds::Drawing {
             strokes: vec![
                 Stroke {
+                    cap: Default::default(),
                     radius: 0.0,
                     shape: Default::default(),
                     fill: false,
@@ -278,6 +279,7 @@ mod tests {
                     color: [1.0, 0.1, 0.2],
                 },
                 Stroke {
+                    cap: Default::default(),
                     radius: 0.0,
                     shape: Default::default(),
                     fill: false,
@@ -289,6 +291,7 @@ mod tests {
                     color: [0.1, 0.9, 0.3],
                 },
                 Stroke {
+                    cap: Default::default(),
                     radius: 0.0,
                     shape: crate::modifiers::kinds::Shape::Ellipse,
                     fill: true,
@@ -300,6 +303,7 @@ mod tests {
                     color: [0.2, 0.3, 1.0],
                 },
                 Stroke {
+                    cap: Default::default(),
                     radius: 0.0,
                     shape: crate::modifiers::kinds::Shape::Arrow,
                     fill: false,

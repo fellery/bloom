@@ -809,6 +809,7 @@ mod tests {
 
         let drawing = Drawing {
             strokes: vec![Stroke {
+                cap: Default::default(),
                 radius: 0.0,
                 shape: Default::default(),
                 fill: false,

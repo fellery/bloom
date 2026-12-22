@@ -9,16 +9,18 @@
 //! removes earlier strokes and never the picture underneath. Its coverage still
 //! goes through the stroke mask, so overlapping dabs erase no harder than one.
 //!
-//! A line or arrow is stamped with the brush. A rectangle or ellipse is
-//! covered analytically instead: filled, or as its outline, which is the shape
-//! minus the same shape inset by the width. That keeps corners as sharp as a
-//! filled shape's, unless the rectangle asks for rounded corners, where the
-//! inner edge's radius shrinks by the width so the band stays even. It keeps
-//! the outline inside the dragged box, so an outlined
-//! and a filled shape from the same drag cover the same area. Both go into the
-//! same mask as a stroke, so it composites, erases and undoes
-//! like a stroke. While it is dragged only its end point changes, and the cache
-//! restores the base under its last box and redraws it there rather than
+//! Shapes are covered analytically rather than stamped with the brush, so
+//! their edges are crisp at any size and hardness never applies to them. A
+//! line or arrow is a band with round or flat ends, and an arrow adds a
+//! triangle for its head. A rectangle or ellipse is either filled or drawn as
+//! its outline: the shape minus the same shape inset by the width. That keeps
+//! the outline inside the dragged box, so an outlined and a filled shape from
+//! the same drag cover the same area. A rounded rectangle's inner edge has its
+//! radius shrunk by the width, so the band stays even around the corner.
+//!
+//! Shapes go into the same mask as strokes, so they composite, erase and undo
+//! the same way. While a shape is dragged only its end point changes, and the
+//! cache restores the base under its last box and redraws it there rather than
 //! rebuilding the layer.
 //!
 //! Completed strokes are baked into a base buffer and never re-rasterized. Only
@@ -27,7 +29,7 @@
 //! history behind it.
 
 use crate::modifiers::cpu::{blend_over, f32_to_pixel, pixel_to_f32, smoothstep};
-use crate::modifiers::kinds::{Drawing, Shape, Stroke};
+use crate::modifiers::kinds::{Cap, Drawing, Shape, Stroke};
 
 pub const MAX_LAYER_SIDE: u32 = 8192;
 
@@ -325,32 +327,34 @@ impl DrawingLayerCache {
         let (w, h) = (self.w as f32, self.h as f32);
         let a = [a[0] * w, a[1] * h];
         let b = [b[0] * w, b[1] * h];
-        let brush = brush_for(s, self.sx.min(self.sy));
+        let scale = self.sx.min(self.sy);
+        let hw = (s.size * 0.5 * scale).max(0.5);
+        let round = s.cap == Cap::Round;
         match s.shape {
             Shape::Free => None,
-            Shape::Line => self.stamp_path(&[a, b], &brush),
+            Shape::Line => self.fill_segment(a, b, hw, round),
             Shape::Arrow => {
                 let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
                 let len = dx.hypot(dy);
                 if len <= 0.0 {
-                    return self.stamp_path(&[a], &brush);
+                    return self.fill_segment(a, b, hw, round);
                 }
                 let (ux, uy) = (dx / len, dy / len);
-                let head = (brush.outer * 5.0).max(6.0).min(len * 0.6);
+                let head = ((hw + 0.5) * 5.0).max(6.0).min(len * 0.6);
                 let base = [b[0] - ux * head, b[1] - uy * head];
                 let half = head * 0.5;
                 let left = [base[0] - uy * half, base[1] + ux * half];
                 let right = [base[0] + uy * half, base[1] - ux * half];
                 let shaft_end = [b[0] - ux * head * 0.5, b[1] - uy * head * 0.5];
                 union(
-                    self.stamp_path(&[a, shaft_end], &brush),
+                    self.fill_segment(a, shaft_end, hw, round),
                     self.fill_triangle(b, left, right),
                 )
             }
             Shape::Rect | Shape::Ellipse => {
-                let width = (!s.fill).then(|| (s.size * self.sx.min(self.sy)).max(1.0));
+                let width = (!s.fill).then(|| (s.size * scale).max(1.0));
                 if s.shape == Shape::Rect {
-                    let radius = s.radius.max(0.0) * self.sx.min(self.sy);
+                    let radius = s.radius.max(0.0) * scale;
                     self.fill_rect(a, b, width, radius)
                 } else {
                     self.fill_ellipse(a, b, width)
@@ -359,16 +363,38 @@ impl DrawingLayerCache {
         }
     }
 
-    fn stamp_path(&mut self, path: &[[f32; 2]], brush: &Brush) -> Option<Rect> {
-        let mut walk = Walk {
-            last: None,
-            since: 0.0,
-        };
-        let mut stamped = None;
-        for &p in path {
-            stamped = union(stamped, self.walk_to(&mut walk, p, brush));
+    fn fill_segment(&mut self, a: [f32; 2], b: [f32; 2], hw: f32, round: bool) -> Option<Rect> {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = dx.hypot(dy);
+        if len <= 0.0 && !round {
+            return None;
         }
-        stamped
+        let (ux, uy) = if len > 0.0 {
+            (dx / len, dy / len)
+        } else {
+            (1.0, 0.0)
+        };
+        let pad = hw + 1.0;
+        let rect = self.cover_box(
+            a[0].min(b[0]) - pad,
+            a[1].min(b[1]) - pad,
+            a[0].max(b[0]) + pad,
+            a[1].max(b[1]) + pad,
+        );
+        self.fill_with(rect, |px, py| {
+            let (rx, ry) = (px - a[0], py - a[1]);
+            let t = rx * ux + ry * uy;
+            let n = (rx * uy - ry * ux).abs();
+            if round {
+                let tc = t.clamp(0.0, len);
+                let d = (t - tc).hypot(n);
+                hw - d + 0.5
+            } else {
+                let across = (hw - n + 0.5).clamp(0.0, 1.0);
+                let along = (t.min(len - t) + 0.5).clamp(0.0, 1.0);
+                across * along
+            }
+        })
     }
 
     fn cover_box(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> Option<Rect> {
@@ -676,9 +702,11 @@ pub fn build_layers(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modifiers::kinds::Cap;
 
     fn stroke(points: Vec<[f32; 2]>, size: f32, opacity: f32, color: [f32; 3]) -> Stroke {
         Stroke {
+            cap: Default::default(),
             radius: 0.0,
             shape: Default::default(),
             fill: false,
@@ -794,6 +822,7 @@ mod tests {
             (&pts_a, [0.1, 0.1, 0.8], false),
         ] {
             d.strokes.push(Stroke {
+                cap: Default::default(),
                 radius: 0.0,
                 shape: Default::default(),
                 fill: false,
@@ -1007,6 +1036,36 @@ mod tests {
             alpha_at(a(), 92.5, 50.5),
             0.0,
             "the head overshoots the tip"
+        );
+    }
+
+    #[test]
+    fn flat_ends_stop_at_the_end_point_and_round_ones_go_past_it() {
+        let line = |kind, cap| {
+            vec![Stroke {
+                cap,
+                ..shape(kind, false, [0.2, 0.5], [0.8, 0.5])
+            }]
+        };
+        for kind in [Shape::Line, Shape::Arrow] {
+            assert!(
+                alpha_at(line(kind, Cap::Round), 18.5, 50.5) > 0.9,
+                "{kind:?}"
+            );
+            assert_eq!(alpha_at(line(kind, Cap::Flat), 19.5, 50.5), 0.0, "{kind:?}");
+            assert_eq!(alpha_at(line(kind, Cap::Flat), 20.5, 50.5), 1.0, "{kind:?}");
+        }
+        assert_eq!(alpha_at(line(Shape::Line, Cap::Flat), 79.5, 50.5), 1.0);
+        assert_eq!(alpha_at(line(Shape::Line, Cap::Flat), 81.5, 50.5), 0.0);
+        assert_eq!(
+            alpha_at(line(Shape::Line, Cap::Flat), 50.5, 51.5),
+            1.0,
+            "too thin"
+        );
+        assert_eq!(
+            alpha_at(line(Shape::Line, Cap::Flat), 50.5, 52.5),
+            0.0,
+            "too thick"
         );
     }
 

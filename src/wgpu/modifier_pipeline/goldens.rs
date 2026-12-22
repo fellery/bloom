@@ -919,6 +919,7 @@ fn golden_drawing_multi_tile() {
     let source = make_source(&device, &queue, &image, Some(FORCED_TILE_DIM));
     let mut d = Drawing::default();
     d.strokes.push(Stroke {
+        cap: Default::default(),
         radius: 0.0,
         shape: Default::default(),
         fill: false,
@@ -1932,6 +1933,7 @@ fn golden_a_drawing_after_a_crop_that_changes_the_shape() {
     use crate::modifiers::kinds::{Drawing, Stroke};
     let mut d = Drawing::default();
     d.strokes.push(Stroke {
+        cap: Default::default(),
         radius: 0.0,
         shape: Default::default(),
         fill: false,
