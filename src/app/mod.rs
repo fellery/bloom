@@ -1658,16 +1658,17 @@ mod tests {
         let _ = app.update(EditMsg::SelectTool(Tool::Text).into());
         let _ = app.update(EditMsg::AddTextAt(0.2, 0.7).into());
         let t = app.edit.active.unwrap();
-        let _ = app.update(EditMsg::Update(t, ModifierParam::TextContent("hi".into())).into());
         assert!(
             !app.program.modifiers[t].kind.can_reset(),
-            "words and place alone offer a reset"
+            "a box that was only placed offers a reset"
         );
+        let _ = app.update(EditMsg::Update(t, ModifierParam::TextContent("hi".into())).into());
+        assert!(app.program.modifiers[t].kind.can_reset());
         let _ = app.update(EditMsg::Update(t, ModifierParam::TextSize(90.0)).into());
         let _ = app.update(EditMsg::ResetModifier(t).into());
         match &app.program.modifiers[t].kind {
             ModifierKind::Text(k) => {
-                assert_eq!((k.content.as_str(), k.x, k.y), ("hi", 0.2, 0.7));
+                assert_eq!((k.content.as_str(), k.x, k.y), ("", 0.2, 0.7));
                 assert_eq!(k.size, crate::modifiers::kinds::Text::default().size);
             }
             other => panic!("{other:?}"),

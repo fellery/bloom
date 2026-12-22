@@ -394,7 +394,6 @@ impl ModifierKind {
     pub fn reset_kind(&self) -> ModifierKind {
         match self {
             ModifierKind::Text(t) => ModifierKind::Text(crate::modifiers::kinds::Text {
-                content: t.content.clone(),
                 x: t.x,
                 y: t.y,
                 ..Default::default()
