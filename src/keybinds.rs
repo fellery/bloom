@@ -222,6 +222,15 @@ impl Action {
             Action::ZoomIn,
             Action::ZoomOut,
             Action::ZoomFit,
+            Action::ZoomPreset(1),
+            Action::ZoomPreset(2),
+            Action::ZoomPreset(3),
+            Action::ZoomPreset(4),
+            Action::ZoomPreset(5),
+            Action::ZoomPreset(6),
+            Action::ZoomPreset(7),
+            Action::ZoomPreset(8),
+            Action::ZoomPreset(9),
             Action::FocusScale,
             Action::UiScaleUp,
             Action::UiScaleDown,
@@ -805,6 +814,21 @@ impl From<KeymapFile> for Keymap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_action_with_a_default_key_can_be_rebound_in_preferences() {
+        let hidden: Vec<String> = Keymap::default()
+            .bindings
+            .keys()
+            .filter(|a| !a.is_visible())
+            .map(|a| a.label_with_detail())
+            .collect();
+        assert!(
+            hidden.is_empty(),
+            "these have a default key but no row in preferences, so the user \
+             can neither see nor change it: {hidden:?}"
+        );
+    }
 
     fn plain(code: key::Code) -> KeyBinding {
         KeyBinding {
