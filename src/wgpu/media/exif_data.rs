@@ -69,13 +69,17 @@ fn exposure_time_str(exif: &Exif) -> Option<String> {
         if r.num == 0 || r.denom == 0 {
             return None;
         }
-        return Some(if r.denom > r.num {
-            format!("1/{}", r.denom / r.num)
-        } else {
-            format!("{:.1}s", r.to_f64())
-        });
+        return Some(format_exposure(r.to_f64()));
     }
     None
+}
+
+fn format_exposure(seconds: f64) -> String {
+    if seconds <= 0.5 {
+        format!("1/{}", (1.0 / seconds).round())
+    } else {
+        format!("{seconds:.1}s")
+    }
 }
 
 fn f_number_str(exif: &Exif) -> Option<String> {
@@ -182,4 +186,21 @@ fn gps_str(exif: &Exif) -> Option<String> {
         return Some(format!("{:.4}, {:.4}", lat, lon));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_exposure;
+
+    #[test]
+    fn exposures_print_as_a_camera_would_show_them() {
+        assert_eq!(format_exposure(1.0 / 250.0), "1/250");
+        assert_eq!(format_exposure(10.0 / 1250.0), "1/125");
+        assert_eq!(format_exposure(3.0 / 1000.0), "1/333");
+        assert_eq!(format_exposure(0.5), "1/2");
+        assert_eq!(format_exposure(0.6), "0.6s");
+        assert_eq!(format_exposure(0.8), "0.8s");
+        assert_eq!(format_exposure(1.0), "1.0s");
+        assert_eq!(format_exposure(30.0), "30.0s");
+    }
 }
