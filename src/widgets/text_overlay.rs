@@ -606,6 +606,201 @@ impl Widget<Message, Theme, Renderer> for TextOverlay {
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
+        self.on_event(tree, event, layout, cursor, clipboard, shell);
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+        let state = tree.state.downcast_ref::<State>();
+        let accent = theme.extended_palette().primary.base.color;
+        let widget_bounds = layout.bounds();
+        let pt = |v: Vec2| iced::Point::new(v.x, v.y);
+        let translation = iced::Vector::new(widget_bounds.x, widget_bounds.y);
+
+        let mut others_frame = Frame::new(renderer, widget_bounds.size());
+        for other in &self.others {
+            if let Some((_, _, corners)) = self.other_box(other) {
+                let path = Path::new(|b| {
+                    b.move_to(pt(corners[0]));
+                    b.line_to(pt(corners[1]));
+                    b.line_to(pt(corners[2]));
+                    b.line_to(pt(corners[3]));
+                    b.close();
+                });
+                others_frame.stroke(
+                    &path,
+                    Stroke::default()
+                        .with_color(OUTLINE.scale_alpha(0.5))
+                        .with_width(1.5),
+                );
+                others_frame.stroke(
+                    &path,
+                    Stroke::default()
+                        .with_color(Color::WHITE.scale_alpha(0.5))
+                        .with_width(1.0),
+                );
+            }
+        }
+
+        let anchor = match (self.active, self.anchor_screen()) {
+            (true, Some(a)) => a,
+            _ => {
+                let others_geometry = others_frame.into_geometry();
+                renderer.with_translation(translation, |renderer| {
+                    renderer.draw_geometry(others_geometry);
+                });
+                return;
+            }
+        };
+
+        let is_active = state.caret_idx == Some(self.idx);
+
+        let eff_text = self.effective_text(state);
+        let shaped = is_active.then(|| text_render::ShapedText::shape(&eff_text));
+
+        let (block_w, block_h) = match &shaped {
+            Some(s) => s.measure(),
+            None => self.measured(state, &eff_text),
+        };
+        let h = self.half_extents_for(block_w, block_h);
+        let corners = self.corners_for(anchor, h);
+        let (scale_h, rot_h) = self.handle_positions_for(anchor, h);
+        let top_mid = (corners[0] + corners[1]) * 0.5;
+
+        let box_path = Path::new(|b| {
+            b.move_to(pt(corners[0]));
+            b.line_to(pt(corners[1]));
+            b.line_to(pt(corners[2]));
+            b.line_to(pt(corners[3]));
+            b.close();
+            b.move_to(pt(top_mid));
+            b.line_to(pt(rot_h));
+        });
+        let mut frame = Frame::new(renderer, widget_bounds.size());
+
+        if is_active && let Some((lo, hi)) = state.sel_range() {
+            let sel_fill = accent.scale_alpha(0.35);
+            for (rx, ry, rw, rh) in shaped.as_ref().unwrap().selection_rects(lo, hi) {
+                let quad = Path::new(|b| {
+                    b.move_to(pt(self.block_to_screen(anchor, h, rx, ry)));
+                    b.line_to(pt(self.block_to_screen(anchor, h, rx + rw, ry)));
+                    b.line_to(pt(self.block_to_screen(anchor, h, rx + rw, ry + rh)));
+                    b.line_to(pt(self.block_to_screen(anchor, h, rx, ry + rh)));
+                    b.close();
+                });
+                frame.fill(&quad, sel_fill);
+            }
+        }
+
+        frame.stroke(
+            &box_path,
+            Stroke::default().with_color(OUTLINE).with_width(3.0),
+        );
+        frame.stroke(
+            &box_path,
+            Stroke::default().with_color(Color::WHITE).with_width(1.5),
+        );
+
+        if is_active && state.typing && state.sel_range().is_none() {
+            let caret = clamp_caret(&eff_text.content, state.caret);
+            let (top, bot) = self.caret_segment(anchor, shaped.as_ref().unwrap(), h, caret);
+            let caret_path = Path::new(|b| {
+                b.move_to(pt(top));
+                b.line_to(pt(bot));
+            });
+            frame.stroke(
+                &caret_path,
+                Stroke::default().with_color(OUTLINE).with_width(3.5),
+            );
+            frame.stroke(
+                &caret_path,
+                Stroke::default().with_color(accent).with_width(2.0),
+            );
+        }
+
+        let mut handle_frame = Frame::new(renderer, widget_bounds.size());
+        let mut handle = |c: Vec2, r: f32, fill: Color| {
+            let path = Path::circle(pt(c), r);
+            handle_frame.fill(&path, fill);
+            handle_frame.stroke(&path, Stroke::default().with_color(OUTLINE).with_width(1.5));
+        };
+        for c in corners {
+            handle(c, HANDLE_R, Color::WHITE);
+        }
+        handle(scale_h, HANDLE_R, accent);
+        handle(rot_h, HANDLE_R, accent);
+
+        let others_geometry = others_frame.into_geometry();
+        let geometry = frame.into_geometry();
+        let handle_geometry = handle_frame.into_geometry();
+        renderer.with_translation(translation, |renderer| {
+            renderer.draw_geometry(others_geometry);
+            renderer.draw_geometry(geometry);
+            renderer.draw_geometry(handle_geometry);
+        });
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+        _renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let state = tree.state.downcast_ref::<State>();
+        if let Some(nav) = state.nav.interaction() {
+            return nav;
+        }
+        if let Some(drag) = &state.drag {
+            return match drag.grab {
+                Grab::Move => mouse::Interaction::Grabbing,
+                Grab::Text => mouse::Interaction::Text,
+                _ => mouse::Interaction::Crosshair,
+            };
+        }
+        let Some(local) = cursor.position_in(layout.bounds()).map(|p| vec2(p.x, p.y)) else {
+            return mouse::Interaction::None;
+        };
+        match self.hit(local) {
+            Some(Grab::Move) => mouse::Interaction::Grab,
+            Some(Grab::Text) => mouse::Interaction::Text,
+            Some(_) => mouse::Interaction::Crosshair,
+            None => {
+                if self.other_hit(local).is_some() {
+                    mouse::Interaction::Pointer
+                } else {
+                    mouse::Interaction::None
+                }
+            }
+        }
+    }
+}
+
+impl<'a> From<TextOverlay> for Element<'a, Message> {
+    fn from(o: TextOverlay) -> Self {
+        Element::new(o)
+    }
+}
+
+impl TextOverlay {
+    fn on_event(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+    ) {
         let state = tree.state.downcast_mut::<State>();
         let bounds = layout.bounds();
         let local = cursor.position_in(bounds).map(|p| vec2(p.x, p.y));
@@ -615,7 +810,7 @@ impl Widget<Message, Theme, Renderer> for TextOverlay {
             state.caret = self.content().len();
             state.selection = None;
             state.pending = None;
-            state.typing = false;
+            state.typing = self.active;
         }
         if state.pending.as_deref() == Some(self.content()) {
             state.pending = None;
@@ -743,187 +938,6 @@ impl Widget<Message, Theme, Renderer> for TextOverlay {
             _ => {}
         }
     }
-
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut Renderer,
-        theme: &Theme,
-        _style: &renderer::Style,
-        layout: Layout<'_>,
-        _cursor: mouse::Cursor,
-        _viewport: &Rectangle,
-    ) {
-        let state = tree.state.downcast_ref::<State>();
-        let accent = theme.extended_palette().primary.base.color;
-        let widget_bounds = layout.bounds();
-        let pt = |v: Vec2| iced::Point::new(v.x, v.y);
-        let translation = iced::Vector::new(widget_bounds.x, widget_bounds.y);
-
-        let mut others_frame = Frame::new(renderer, widget_bounds.size());
-        for other in &self.others {
-            if let Some((_, _, corners)) = self.other_box(other) {
-                let path = Path::new(|b| {
-                    b.move_to(pt(corners[0]));
-                    b.line_to(pt(corners[1]));
-                    b.line_to(pt(corners[2]));
-                    b.line_to(pt(corners[3]));
-                    b.close();
-                });
-                others_frame.stroke(
-                    &path,
-                    Stroke::default()
-                        .with_color(OUTLINE.scale_alpha(0.5))
-                        .with_width(1.5),
-                );
-                others_frame.stroke(
-                    &path,
-                    Stroke::default()
-                        .with_color(Color::WHITE.scale_alpha(0.5))
-                        .with_width(1.0),
-                );
-            }
-        }
-
-        let anchor = match (self.active, self.anchor_screen()) {
-            (true, Some(a)) => a,
-            _ => {
-                let others_geometry = others_frame.into_geometry();
-                renderer.with_translation(translation, |renderer| {
-                    renderer.draw_geometry(others_geometry);
-                });
-                return;
-            }
-        };
-
-        let is_active = state.caret_idx == Some(self.idx);
-
-        let eff_text = self.effective_text(state);
-        let shaped = is_active.then(|| text_render::ShapedText::shape(&eff_text));
-
-        let (block_w, block_h) = match &shaped {
-            Some(s) => s.measure(),
-            None => self.measured(state, &eff_text),
-        };
-        let h = self.half_extents_for(block_w, block_h);
-        let corners = self.corners_for(anchor, h);
-        let (scale_h, rot_h) = self.handle_positions_for(anchor, h);
-        let top_mid = (corners[0] + corners[1]) * 0.5;
-
-        let box_path = Path::new(|b| {
-            b.move_to(pt(corners[0]));
-            b.line_to(pt(corners[1]));
-            b.line_to(pt(corners[2]));
-            b.line_to(pt(corners[3]));
-            b.close();
-            b.move_to(pt(top_mid));
-            b.line_to(pt(rot_h));
-        });
-        let mut frame = Frame::new(renderer, widget_bounds.size());
-
-        if is_active && let Some((lo, hi)) = state.sel_range() {
-            let sel_fill = accent.scale_alpha(0.35);
-            for (rx, ry, rw, rh) in shaped.as_ref().unwrap().selection_rects(lo, hi) {
-                let quad = Path::new(|b| {
-                    b.move_to(pt(self.block_to_screen(anchor, h, rx, ry)));
-                    b.line_to(pt(self.block_to_screen(anchor, h, rx + rw, ry)));
-                    b.line_to(pt(self.block_to_screen(anchor, h, rx + rw, ry + rh)));
-                    b.line_to(pt(self.block_to_screen(anchor, h, rx, ry + rh)));
-                    b.close();
-                });
-                frame.fill(&quad, sel_fill);
-            }
-        }
-
-        frame.stroke(
-            &box_path,
-            Stroke::default().with_color(OUTLINE).with_width(3.0),
-        );
-        frame.stroke(
-            &box_path,
-            Stroke::default().with_color(Color::WHITE).with_width(1.5),
-        );
-
-        if is_active && state.sel_range().is_none() {
-            let caret = clamp_caret(&eff_text.content, state.caret);
-            let (top, bot) = self.caret_segment(anchor, shaped.as_ref().unwrap(), h, caret);
-            let caret_path = Path::new(|b| {
-                b.move_to(pt(top));
-                b.line_to(pt(bot));
-            });
-            frame.stroke(
-                &caret_path,
-                Stroke::default().with_color(OUTLINE).with_width(3.5),
-            );
-            frame.stroke(
-                &caret_path,
-                Stroke::default().with_color(accent).with_width(2.0),
-            );
-        }
-
-        let mut handle_frame = Frame::new(renderer, widget_bounds.size());
-        let mut handle = |c: Vec2, r: f32, fill: Color| {
-            let path = Path::circle(pt(c), r);
-            handle_frame.fill(&path, fill);
-            handle_frame.stroke(&path, Stroke::default().with_color(OUTLINE).with_width(1.5));
-        };
-        for c in corners {
-            handle(c, HANDLE_R, Color::WHITE);
-        }
-        handle(scale_h, HANDLE_R, accent);
-        handle(rot_h, HANDLE_R, accent);
-
-        let others_geometry = others_frame.into_geometry();
-        let geometry = frame.into_geometry();
-        let handle_geometry = handle_frame.into_geometry();
-        renderer.with_translation(translation, |renderer| {
-            renderer.draw_geometry(others_geometry);
-            renderer.draw_geometry(geometry);
-            renderer.draw_geometry(handle_geometry);
-        });
-    }
-
-    fn mouse_interaction(
-        &self,
-        tree: &Tree,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        _viewport: &Rectangle,
-        _renderer: &Renderer,
-    ) -> mouse::Interaction {
-        let state = tree.state.downcast_ref::<State>();
-        if let Some(nav) = state.nav.interaction() {
-            return nav;
-        }
-        if let Some(drag) = &state.drag {
-            return match drag.grab {
-                Grab::Move => mouse::Interaction::Grabbing,
-                Grab::Text => mouse::Interaction::Text,
-                _ => mouse::Interaction::Crosshair,
-            };
-        }
-        let Some(local) = cursor.position_in(layout.bounds()).map(|p| vec2(p.x, p.y)) else {
-            return mouse::Interaction::None;
-        };
-        match self.hit(local) {
-            Some(Grab::Move) => mouse::Interaction::Grab,
-            Some(Grab::Text) => mouse::Interaction::Text,
-            Some(_) => mouse::Interaction::Crosshair,
-            None => {
-                if self.other_hit(local).is_some() {
-                    mouse::Interaction::Pointer
-                } else {
-                    mouse::Interaction::None
-                }
-            }
-        }
-    }
-}
-
-impl<'a> From<TextOverlay> for Element<'a, Message> {
-    fn from(o: TextOverlay) -> Self {
-        Element::new(o)
-    }
 }
 
 #[cfg(test)]
@@ -1017,6 +1031,53 @@ mod tests {
         let size = bhi - blo;
         let offset = ((ilo + ihi) - (blo + bhi)) * 0.5 / size;
         ((ihi - ilo) / size, offset)
+    }
+
+    fn press(overlay: &mut TextOverlay, tree: &mut Tree, ch: &str) -> (bool, Vec<Message>) {
+        let node = layout::Node::new(Size::new(800.0, 600.0));
+        let mut messages = Vec::new();
+        let mut shell = Shell::new(&mut messages);
+        let key = keyboard::Key::Character(ch.into());
+        overlay.on_event(
+            tree,
+            &Event::Keyboard(keyboard::Event::KeyPressed {
+                key: key.clone(),
+                modified_key: key,
+                physical_key: keyboard::key::Physical::Unidentified(
+                    keyboard::key::NativeCode::Unidentified,
+                ),
+                location: keyboard::Location::Standard,
+                modifiers: keyboard::Modifiers::default(),
+                text: Some(ch.into()),
+                repeat: false,
+            }),
+            Layout::new(&node),
+            mouse::Cursor::Unavailable,
+            &mut iced::advanced::clipboard::Null,
+            &mut shell,
+        );
+        let captured = shell.is_event_captured();
+        drop(shell);
+        (captured, messages)
+    }
+
+    #[test]
+    fn a_text_box_the_tool_activates_takes_keys_without_a_click() {
+        let t = text(0.5);
+        let p = program(vec![Modifier::new(ModifierKind::Text(t.clone()))], 0);
+        let mut overlay = TextOverlay::new(p, Some((0, &t)), vec![]);
+        let mut tree = Tree {
+            tag: overlay.tag(),
+            state: overlay.state(),
+            children: vec![],
+        };
+
+        let (captured, messages) = press(&mut overlay, &mut tree, "d");
+        assert!(
+            captured && !messages.is_empty(),
+            "pressing T and typing \"d\" left the key uncaptured, so it reached \
+             the global shortcuts and switched to the Draw tool instead of typing"
+        );
     }
 
     #[test]
