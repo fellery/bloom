@@ -153,6 +153,7 @@ impl CropOverlay {
         }
     }
 
+    #[cfg(test)]
     fn hit_handle(&self, local: Vec2) -> Handle {
         Self::remap_handle(self.hit_screen_handle(local), self.program.rotation())
     }
