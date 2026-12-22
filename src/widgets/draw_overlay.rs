@@ -5,6 +5,10 @@
 //! where it was drawn even when a crop or resize follows the drawing. The brush cursor is sized by converting the brush width
 //! through the same transform, rather than by scaling a screen radius.
 //!
+//! Shift-click draws a straight line from the end of the last stroke, taken
+//! from the drawing itself rather than remembered here, so an undo moves the
+//! start of the next line back with it.
+//!
 //! Points closer together than MIN_POINT_DIST are dropped. The stroke stays
 //! continuous under a fast cursor anyway, because the raster walks the segment
 //! between consecutive points and stamps a dab every brush spacing. Keeping
@@ -17,6 +21,7 @@ use iced::advanced::layout;
 use iced::advanced::renderer;
 use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget};
+use iced::keyboard;
 use iced::mouse;
 use iced::{Color, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector};
 
@@ -37,6 +42,7 @@ const OUTLINE: Color = Color {
 struct State {
     drawing: bool,
     last_screen: Vec2,
+    shift: bool,
     nav: NavState,
 }
 
@@ -45,6 +51,7 @@ pub struct DrawOverlay {
     modifier_idx: usize,
     brush_size: f32,
     color: [f32; 3],
+    last_point: Option<[f32; 2]>,
 }
 
 impl DrawOverlay {
@@ -53,13 +60,21 @@ impl DrawOverlay {
         modifier_idx: usize,
         brush_size: f32,
         color: [f32; 3],
+        last_point: Option<[f32; 2]>,
     ) -> Self {
         Self {
             program,
             modifier_idx,
             brush_size,
             color,
+            last_point,
         }
+    }
+
+    fn shows_brush(&self, local: Vec2) -> bool {
+        self.stroke_point(local)
+            .and_then(|uv| self.brush_screen_radius(uv))
+            .is_some()
     }
 
     fn brush_screen_radius(&self, uv: Vec2) -> Option<f32> {
@@ -121,6 +136,11 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
             return;
         }
 
+        if let Event::Keyboard(keyboard::Event::ModifiersChanged(m)) = event {
+            state.shift = m.shift();
+            return;
+        }
+
         let Event::Mouse(mouse_event) = event else {
             return;
         };
@@ -139,13 +159,23 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
                 };
                 state.drawing = true;
                 state.last_screen = local;
+                let start = match self.last_point {
+                    Some(p) if state.shift => p,
+                    _ => [uv.x, uv.y],
+                };
                 shell.publish(
-                    EditMsg::Update(
-                        self.modifier_idx,
-                        ModifierParam::DrawingStrokeStart([uv.x, uv.y]),
-                    )
-                    .into(),
+                    EditMsg::Update(self.modifier_idx, ModifierParam::DrawingStrokeStart(start))
+                        .into(),
                 );
+                if start != [uv.x, uv.y] {
+                    shell.publish(
+                        EditMsg::Update(
+                            self.modifier_idx,
+                            ModifierParam::DrawingStrokeExtend([uv.x, uv.y]),
+                        )
+                        .into(),
+                    );
+                }
                 shell.capture_event();
                 shell.request_redraw();
             }
@@ -180,8 +210,8 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
     fn mouse_interaction(
         &self,
         tree: &Tree,
-        _layout: Layout<'_>,
-        _cursor: mouse::Cursor,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
         _viewport: &Rectangle,
         _renderer: &Renderer,
     ) -> mouse::Interaction {
@@ -189,7 +219,10 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
         if let Some(nav) = state.nav.interaction() {
             return nav;
         }
-        if state.drawing {
+        let over_brush = cursor
+            .position_in(layout.bounds())
+            .is_some_and(|p| self.shows_brush(vec2(p.x, p.y)));
+        if state.drawing || over_brush {
             mouse::Interaction::Hidden
         } else {
             mouse::Interaction::None
@@ -241,5 +274,72 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
 impl<'a> From<DrawOverlay> for Element<'a, Message> {
     fn from(overlay: DrawOverlay) -> Self {
         Element::new(overlay)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modifiers::kinds::Drawing;
+    use crate::modifiers::{Modifier, ModifierKind};
+    use crate::wgpu::media::image_data::ImageData;
+    use crate::widgets::test_harness::Harness;
+
+    fn program() -> ViewProgram {
+        let mut p = ViewProgram::default();
+        p.set_image(ImageData::new(vec![0u8; 400 * 300 * 4], 400, 300));
+        p.modifiers_mut()
+            .push(Modifier::new(ModifierKind::Drawing(Drawing::default())));
+        p.set_bounds(Rectangle::new(Point::ORIGIN, Size::new(400.0, 300.0)));
+        p.fit();
+        p
+    }
+
+    fn params(msgs: Vec<Message>) -> Vec<ModifierParam> {
+        msgs.into_iter()
+            .filter_map(|m| match m {
+                Message::Edit(EditMsg::Update(0, p)) => Some(p),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn shift_click_draws_a_line_from_the_end_of_the_last_stroke() {
+        let p = program();
+        let at = p.image_uv_to_screen(vec2(0.75, 0.5)).unwrap();
+        let at = Point::new(at.x, at.y);
+        let mut h = Harness::new(
+            DrawOverlay::new(p.clone(), 0, 10.0, [1.0; 3], Some([0.25, 0.5])),
+            Size::new(400.0, 300.0),
+        );
+        h.modifiers(keyboard::Modifiers::SHIFT);
+        let sent = params(h.click(at));
+        assert!(
+            matches!(sent.as_slice(), [
+                ModifierParam::DrawingStrokeStart([0.25, 0.5]),
+                ModifierParam::DrawingStrokeExtend([x, _]),
+            ] if (x - 0.75).abs() < 1e-3),
+            "{sent:?}"
+        );
+
+        let mut h = Harness::new(
+            DrawOverlay::new(p, 0, 10.0, [1.0; 3], Some([0.25, 0.5])),
+            Size::new(400.0, 300.0),
+        );
+        let sent = params(h.click(at));
+        assert!(
+            matches!(sent.as_slice(), [ModifierParam::DrawingStrokeStart([x, _])] if (x - 0.75).abs() < 1e-3),
+            "a plain click must start a new stroke where it lands: {sent:?}"
+        );
+    }
+
+    #[test]
+    fn the_arrow_hides_while_the_brush_circle_stands_in_for_it() {
+        let h = Harness::new(
+            DrawOverlay::new(program(), 0, 10.0, [1.0; 3], None),
+            Size::new(400.0, 300.0),
+        );
+        assert_eq!(h.interaction(h.center()), mouse::Interaction::Hidden);
     }
 }

@@ -141,7 +141,8 @@ pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
         if let Some(i) = idx
             && let ModifierKind::Drawing(d) = &ctx.modifiers[i].kind
         {
-            layers.push(DrawOverlay::new(ctx.program.clone(), i, d.size, d.color).into());
+            let last = d.strokes.last().and_then(|s| s.points.last().copied());
+            layers.push(DrawOverlay::new(ctx.program.clone(), i, d.size, d.color, last).into());
         }
     }
 

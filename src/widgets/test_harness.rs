@@ -108,6 +108,17 @@ impl<'a, Message> Harness<'a, Message> {
         )
     }
 
+    pub fn interaction(&self, at: Point) -> mouse::Interaction {
+        let viewport = Rectangle::new(Point::ORIGIN, self.node.size());
+        self.element.as_widget().mouse_interaction(
+            &self.tree,
+            Layout::new(&self.node),
+            mouse::Cursor::Available(at),
+            &viewport,
+            &self.renderer,
+        )
+    }
+
     pub fn modifiers(&mut self, modifiers: keyboard::Modifiers) {
         self.send(
             Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)),

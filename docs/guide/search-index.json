@@ -3,7 +3,7 @@
     "title": "Features",
     "section": "Overview",
     "url": "index.html",
-    "text": "GPU rendering wgpu mipmaps 98 file types formats jpeg png webp heic jpeg xl psd svg dicom raw animation gif apng animated video mp4 mov mkv webm audio frame stepping modifiers non-destructive pipeline draw text brush strokes canvas huge images 2500 MP info panel exif dimensions pixel color rgb histogram export crop rotation 100% local no telemetry no accounts no network analytics"
+    "text": "GPU rendering wgpu mipmaps 98 file types formats jpeg png webp heic jpeg xl psd svg dicom raw animation gif apng animated video mp4 mov mkv webm audio frame stepping modifiers non-destructive pipeline draw straight line shift-click text brush strokes canvas huge images 2500 MP info panel exif dimensions pixel color rgb histogram export crop rotation 100% local no telemetry no accounts no network analytics"
   },
   {
     "title": "Getting started",
@@ -15,7 +15,7 @@
     "title": "Editing",
     "section": "Using bloom",
     "url": "editing.html",
-    "text": "editing non-destructive modifier stack add reorder drag remove retune compound edit panel toggle e on-canvas tools select crop draw text brush size preview is export never touch file ctrl scroll adjust value escape restore shift keep proportions aspect ratio ctrl from center enter apply esc cancel stop typing"
+    "text": "editing non-destructive modifier stack add reorder drag remove retune compound edit panel toggle e on-canvas tools select crop nudge arrows ratio reset draw text brush size preview is export never touch file ctrl scroll adjust value escape restore shift keep proportions aspect ratio ctrl from center enter apply esc cancel stop typing new text box click word jump line up down"
   },
   {
     "title": "Info panel",
