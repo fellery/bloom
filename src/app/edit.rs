@@ -140,11 +140,9 @@ fn update_inner(
                 program.fit();
             }
             if is_text {
-                if let Some(idx) = program
-                    .modifiers
-                    .iter()
-                    .rposition(|m| matches!(m.kind, ModifierKind::Text(_)))
-                {
+                if let Some(idx) = tool_target(&program.modifiers, state.active, |m| {
+                    m.enabled && matches!(m.kind, ModifierKind::Text(_))
+                }) {
                     state.active = Some(idx);
                 } else {
                     let idx = program.modifiers.len();
@@ -156,11 +154,9 @@ fn update_inner(
                 }
             }
             if is_draw {
-                if let Some(idx) = program
-                    .modifiers
-                    .iter()
-                    .rposition(|m| m.enabled && matches!(m.kind, ModifierKind::Drawing(_)))
-                {
+                if let Some(idx) = tool_target(&program.modifiers, state.active, |m| {
+                    m.enabled && matches!(m.kind, ModifierKind::Drawing(_))
+                }) {
                     state.active = Some(idx);
                 } else {
                     let idx = program.modifiers.len();
@@ -762,5 +758,56 @@ mod fit_on_resize_tests {
                  which would fight a user who zoomed in"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tool_target_tests {
+    use super::*;
+
+    fn stack(kinds: Vec<ModifierKind>) -> ViewProgram {
+        let mut program = ViewProgram::default();
+        for kind in kinds {
+            program.modifiers_mut().push(Modifier::new(kind));
+        }
+        program
+    }
+
+    fn select(program: &mut ViewProgram, active: Option<usize>, tool: Tool) -> Option<usize> {
+        let mut state = EditState {
+            active,
+            ..EditState::default()
+        };
+        let _ = update(&mut state, program, false, EditMsg::SelectTool(tool));
+        state.active
+    }
+
+    #[test]
+    fn the_draw_tool_keeps_the_drawing_the_user_chose() {
+        let mut program = stack(vec![
+            ModifierKind::Drawing(Drawing::default()),
+            ModifierKind::Text(Text::default()),
+            ModifierKind::Drawing(Drawing::default()),
+        ]);
+        assert_eq!(select(&mut program, Some(0), Tool::Draw), Some(0));
+        assert_eq!(select(&mut program, Some(1), Tool::Draw), Some(2));
+    }
+
+    #[test]
+    fn the_text_tool_keeps_the_text_the_user_chose() {
+        let mut program = stack(vec![
+            ModifierKind::Text(Text::default()),
+            ModifierKind::Drawing(Drawing::default()),
+            ModifierKind::Text(Text::default()),
+        ]);
+        assert_eq!(select(&mut program, Some(0), Tool::Text), Some(0));
+    }
+
+    #[test]
+    fn the_text_tool_never_types_into_a_disabled_layer() {
+        let mut program = stack(vec![ModifierKind::Text(Text::default())]);
+        program.modifiers_mut()[0].enabled = false;
+        assert_eq!(select(&mut program, None, Tool::Text), Some(1));
+        assert_eq!(program.modifiers.len(), 2);
     }
 }
