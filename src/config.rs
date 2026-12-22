@@ -11,6 +11,11 @@
 //! file that needed either fallback is copied to config.toml.bak first, and
 //! load_warning tells the user. Saves write a temp file and rename it, so a
 //! crash mid-write cannot leave a truncated config.
+//!
+//! The preferences panel owns only the fields apply_preferences copies. Saving
+//! it used to replace the whole Config, which reverted state that changed while
+//! the panel was open (last_media) and left the checkerboard and volume on
+//! screen out of step with what was saved.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -284,6 +289,23 @@ fn parse_lenient(text: &str) -> Result<(ConfigFile, Vec<String>), String> {
 }
 
 impl Config {
+    pub fn apply_preferences(&mut self, from: &Config) {
+        self.theme = from.theme.clone();
+        self.rounded = from.rounded;
+        self.decorations = from.decorations;
+        self.always_on_top = from.always_on_top;
+        self.ui_scale = from.ui_scale;
+        self.autoplay = from.autoplay;
+        self.loop_animations = from.loop_animations;
+        self.loop_video = from.loop_video;
+        self.remember_last = from.remember_last;
+        self.mipmap_zoom_out = from.mipmap_zoom_out;
+        self.smooth_zoom_in = from.smooth_zoom_in;
+        self.show_pixel_grid = from.show_pixel_grid;
+        self.pixel_preview_size = from.pixel_preview_size;
+        self.keymap = from.keymap.clone();
+    }
+
     pub fn load() -> Self {
         match config_path() {
             Some(path) => Self::load_from(&path),

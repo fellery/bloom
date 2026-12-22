@@ -370,7 +370,7 @@ impl App {
                         let dec = self.config.decorations != pending.decorations;
                         let aot = self.config.always_on_top != pending.always_on_top;
                         let mipmap_changed = self.config.mipmap_zoom_out != pending.mipmap_zoom_out;
-                        self.config = pending;
+                        self.config.apply_preferences(&pending);
                         self.config.save();
                         self.config_dirty = false;
                         self.program.mipmap_zoom_out = self.config.mipmap_zoom_out;
@@ -1021,5 +1021,30 @@ mod tests {
 
         let _ = app.update(Message::DismissNotification(second));
         assert_eq!(app.notifications[0].dismissing_at, Some(started));
+    }
+
+    #[test]
+    fn saving_preferences_keeps_state_the_panel_does_not_own() {
+        let dir = folder("prefs", &["a.png"]);
+        let mut app = app();
+        app.config.remember_last = true;
+        let _ = app.update(Message::ToggleCheckerboard);
+        let _ = app.update(Message::TogglePreferences);
+        open(&mut app, dir.join("a.png"), image(4, 4));
+
+        let _ = app.update(Message::Preference(PreferenceMessage::ResetAll));
+        let _ = app.update(Message::Preference(PreferenceMessage::Save));
+
+        assert!(app.program.show_checkerboard);
+        assert!(
+            app.config.show_checkerboard,
+            "the screen shows a checkerboard the saved config says is off"
+        );
+        assert_eq!(app.config.last_media, Some(dir.join("a.png")));
+        assert!(
+            !app.config.remember_last,
+            "Reset all still resets preferences"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

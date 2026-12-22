@@ -267,7 +267,7 @@ pub fn update(
             PreferenceOutcome::Open
         }
         PreferenceMessage::ResetAll => {
-            *pending = Config::default();
+            pending.apply_preferences(&Config::default());
             preference_state.capturing = None;
             PreferenceOutcome::Open
         }
