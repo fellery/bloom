@@ -1,6 +1,6 @@
 [package]
 name = "bloomview"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.89"
 authors = ["Marco Todorov"]
