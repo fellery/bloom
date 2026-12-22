@@ -11,6 +11,15 @@
 //! Seeks carry an epoch number. Frames decoded before a seek are still in
 //! flight when it lands, so anything tagged with an older epoch is discarded
 //! rather than displayed.
+//!
+//! Opening waits for the first frame on the UI thread, so it also watches eos:
+//! a stream that reaches end of file without producing a frame would otherwise
+//! leave the decode thread waiting for a command and the UI waiting for a
+//! frame. The scaler is built from each decoded frame rather than from the
+//! stream's parameters, because a stream that never decodes has no pixel
+//! format, and swscale aborts the process when asked to convert from none. A
+//! frame whose size or format differs from the last one rebuilds it, and every
+//! frame is scaled to the size the video opened at.
 
 use std::collections::VecDeque;
 use std::io::Error;
@@ -172,9 +181,7 @@ impl VideoState {
             decode_loop(thread_info, frame_tx, cmd_rx, audio_params, thread_eos)
         });
 
-        let first = frame_rx
-            .recv()
-            .map_err(|_| err("no decodable video frame"))?;
+        let first = first_frame(&frame_rx, &eos)?;
         let position = first.pts;
         let current = Arc::clone(&first.data);
 
@@ -467,6 +474,25 @@ impl VideoState {
         }
 
         if advanced { self.show_cursor() } else { None }
+    }
+}
+
+fn first_frame(
+    frame_rx: &Receiver<VideoFrame>,
+    eos: &AtomicBool,
+) -> Result<VideoFrame, ImageError> {
+    use crossbeam_channel::RecvTimeoutError;
+    loop {
+        match frame_rx.recv_timeout(Duration::from_millis(20)) {
+            Ok(f) => return Ok(f),
+            Err(RecvTimeoutError::Timeout) if eos.load(Ordering::Acquire) => {
+                return frame_rx
+                    .try_recv()
+                    .map_err(|_| err("no decodable video frame"));
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return Err(err("no decodable video frame")),
+        }
     }
 }
 
@@ -783,16 +809,7 @@ fn run_decode(
     ));
     let mut decoder = decoder_ctx.decoder().video().map_err(err)?;
 
-    let mut scaler = Scaler::get(
-        decoder.format(),
-        decoder.width(),
-        decoder.height(),
-        Pixel::RGBA,
-        decoder.width(),
-        decoder.height(),
-        Flags::BILINEAR,
-    )
-    .map_err(err)?;
+    let mut scaler = FrameScaler::new(info.width, info.height);
 
     let mut audio_index = None;
     let mut audio_decoder = None;
@@ -955,7 +972,7 @@ fn run_decode(
                 },
             }
         }
-        eos.store(true, Ordering::Relaxed);
+        eos.store(true, Ordering::Release);
 
         match cmd_rx.recv() {
             Ok(VideoCommand::Seek { target, precise }) => pending_seek = Some((target, precise)),
@@ -975,8 +992,55 @@ fn ts_to_duration(ts: Option<i64>, tb: f64) -> Duration {
     Duration::from_secs_f64(ts.unwrap_or(0).max(0) as f64 * tb)
 }
 
+struct FrameScaler {
+    out: (u32, u32),
+    from: Option<(Pixel, u32, u32)>,
+    scaler: Option<Scaler>,
+}
+
+impl FrameScaler {
+    fn new(width: u32, height: u32) -> Self {
+        Self {
+            out: (width, height),
+            from: None,
+            scaler: None,
+        }
+    }
+
+    fn run(
+        &mut self,
+        frame: &ffmpeg::frame::Video,
+        rgba: &mut ffmpeg::frame::Video,
+    ) -> Result<(), ImageError> {
+        let from = (frame.format(), frame.width(), frame.height());
+        if self.from != Some(from) || self.scaler.is_none() {
+            if from.0 == Pixel::None || from.1 == 0 || from.2 == 0 {
+                return Err(err("decoded frame has no pixel format or size"));
+            }
+            self.scaler = Some(
+                Scaler::get(
+                    from.0,
+                    from.1,
+                    from.2,
+                    Pixel::RGBA,
+                    self.out.0,
+                    self.out.1,
+                    Flags::BILINEAR,
+                )
+                .map_err(err)?,
+            );
+            self.from = Some(from);
+        }
+        self.scaler
+            .as_mut()
+            .expect("built above")
+            .run(frame, rgba)
+            .map_err(err)
+    }
+}
+
 fn build_frame(
-    scaler: &mut Scaler,
+    scaler: &mut FrameScaler,
     decoded: &ffmpeg::frame::Video,
     rgba: &mut ffmpeg::frame::Video,
     pts: Duration,
@@ -987,11 +1051,11 @@ fn build_frame(
 }
 
 fn frame_to_image(
-    scaler: &mut Scaler,
+    scaler: &mut FrameScaler,
     frame: &ffmpeg::frame::Video,
     rgba: &mut ffmpeg::frame::Video,
 ) -> Result<Arc<ImageData>, ImageError> {
-    scaler.run(frame, rgba).map_err(err)?;
+    scaler.run(frame, rgba)?;
 
     let width = rgba.width();
     let height = rgba.height();
@@ -1011,4 +1075,69 @@ fn frame_to_image(
     };
 
     Ok(Arc::new(ImageData::new(pixels, width, height)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn clip(name: &str, args: &[&str]) -> Option<PathBuf> {
+        let exe = Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor/ffmpeg/bin/ffmpeg.exe");
+        if !exe.exists() {
+            eprintln!("vendored ffmpeg.exe not found, skipping");
+            return None;
+        }
+        let dir = std::env::temp_dir().join("bloom_video_playback_tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        let status = Command::new(exe)
+            .args(["-hide_banner", "-loglevel", "error", "-y"])
+            .args(args)
+            .arg(&path)
+            .status()
+            .expect("run ffmpeg");
+        assert!(status.success(), "generating {name} failed");
+        Some(path)
+    }
+
+    fn open_within(path: &Path, limit: Duration) -> Option<Result<(), String>> {
+        let path = path.to_path_buf();
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        std::thread::spawn(move || {
+            let result = probe_video(&path)
+                .and_then(VideoState::new)
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+            let _ = tx.send(result);
+        });
+        rx.recv_timeout(limit).ok()
+    }
+
+    #[test]
+    fn opening_a_video_with_no_frames_fails_instead_of_hanging() {
+        let Some(path) = clip(
+            "no_frames.avi",
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=32x32:rate=10",
+                "-frames:v",
+                "0",
+                "-c:v",
+                "mjpeg",
+            ],
+        ) else {
+            return;
+        };
+        match open_within(&path, Duration::from_secs(10)) {
+            Some(Err(_)) => {}
+            Some(Ok(())) => panic!("a video with no frames opened as if it had one"),
+            None => panic!(
+                "opening a video with no frames hung: the decode thread waits for a \
+                 command at end of file while the UI thread waits for a first frame"
+            ),
+        }
+    }
 }
