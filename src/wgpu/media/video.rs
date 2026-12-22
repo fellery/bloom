@@ -26,6 +26,11 @@
 //! seek is repeated from further back, doubling the lead up to MAX_SEEK_LEAD.
 //! The retry keeps the seek's epoch, because the UI is still waiting on it.
 //!
+//! frame_interval is the clip's real frame spacing, used to step and to find
+//! the last frame; tick_interval is how often the UI polls, clamped to 24..120
+//! fps. They were one clamped value, so on a clip below 24 fps a step back
+//! landed on the same frame and seeking to the last frame found none.
+//!
 //! Opening waits for the first frame on the UI thread, so it also watches eos:
 //! a stream that reaches end of file without producing a frame would otherwise
 //! leave the decode thread waiting for a command and the UI waiting for a
@@ -384,6 +389,15 @@ impl VideoState {
     }
 
     pub fn frame_interval(&self) -> Duration {
+        let fps = if self.info.avg_fps > 0.1 {
+            self.info.avg_fps.min(1000.0)
+        } else {
+            30.0
+        };
+        Duration::from_secs_f64(1.0 / fps)
+    }
+
+    pub fn tick_interval(&self) -> Duration {
         let fps = if self.info.avg_fps > 1.0 {
             self.info.avg_fps.clamp(24.0, 120.0)
         } else {
@@ -1233,6 +1247,43 @@ mod tests {
         assert!(
             (Duration::from_millis(1950)..Duration::from_millis(2200)).contains(&at),
             "a precise seek to 2s landed at {at:?}"
+        );
+    }
+
+    #[test]
+    fn frame_steps_follow_a_low_frame_rate() {
+        let Some(path) = clip(
+            "ten_fps.mp4",
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=32x32:rate=10:duration=3",
+                "-c:v",
+                "mpeg2video",
+                "-g",
+                "5",
+            ],
+        ) else {
+            return;
+        };
+        let mut v = VideoState::new(probe_video(&path).expect("probe")).expect("open");
+        v.seek(Duration::from_secs(1), true);
+        assert_eq!(landed(&mut v), Duration::from_secs(1));
+        v.step(false);
+        assert!(
+            (v.position().as_secs_f64() - 0.9).abs() < 0.02,
+            "stepping back from 1.0s in a 10 fps clip should show 0.9s, showed {:?}",
+            v.position()
+        );
+
+        let last = v.duration().saturating_sub(v.frame_interval());
+        v.seek(last, true);
+        let at = landed(&mut v);
+        assert!(
+            (at.as_secs_f64() - 2.9).abs() < 0.02,
+            "seeking one frame before the end of a 10 fps clip should show the last \
+             frame at 2.9s, showed {at:?}"
         );
     }
 }

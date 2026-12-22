@@ -224,7 +224,7 @@ impl TransportState {
         {
             match &self.video {
                 Some(video) => (!self.paused || self.scrubbing || video.is_seeking())
-                    .then(|| video.frame_interval()),
+                    .then(|| video.tick_interval()),
                 None => (!self.paused && !self.scrubbing)
                     .then(|| program.time_until_next_frame())
                     .flatten(),
