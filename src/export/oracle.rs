@@ -82,6 +82,7 @@ mod tests {
             height: H,
             modifiers,
             rotation: 0,
+            mirrored: false,
             trim: None,
         };
         render_still_rgba(&data).expect("oracle render should succeed")

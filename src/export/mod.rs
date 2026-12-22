@@ -60,6 +60,7 @@ pub struct ExportData {
     pub height: u32,
     pub modifiers: Vec<Modifier>,
     pub rotation: u8,
+    pub mirrored: bool,
     pub trim: Option<(Duration, Duration)>,
 }
 
@@ -130,6 +131,7 @@ struct Geom {
     out_w: u32,
     out_h: u32,
     rotation: u8,
+    mirrored: bool,
 }
 
 fn geom_of(data: &ExportData) -> Geom {
@@ -156,6 +158,7 @@ fn geom_of(data: &ExportData) -> Geom {
         out_w,
         out_h,
         rotation: data.rotation,
+        mirrored: data.mirrored,
     }
 }
 
@@ -326,6 +329,7 @@ mod trim_tests {
             height: 1,
             modifiers: Vec::new(),
             rotation: 0,
+            mirrored: false,
             trim,
         }
     }
@@ -408,6 +412,7 @@ mod tests {
                 radius: 3.0,
             }))],
             rotation: 0,
+            mirrored: false,
             trim: None,
         };
 
@@ -426,7 +431,7 @@ mod tests {
         label: &str,
         mut modifiers: Vec<Modifier>,
         crop: Option<(f32, f32, f32, f32)>,
-        rotation: u8,
+        (rotation, mirrored): (u8, bool),
         w: u32,
         h: u32,
     ) {
@@ -461,6 +466,7 @@ mod tests {
             height: h,
             modifiers,
             rotation,
+            mirrored,
             trim: None,
         };
         assert!(
@@ -501,7 +507,7 @@ mod tests {
                 exposure: 0.3,
             }))],
             None,
-            0,
+            (0, false),
             70,
             90,
         );
@@ -516,7 +522,7 @@ mod tests {
                 radius: 4.0,
             }))],
             None,
-            0,
+            (0, false),
             70,
             90,
         );
@@ -531,7 +537,7 @@ mod tests {
                 radius: 3.0,
             }))],
             Some((16.0, 30.0, 48.0, 60.0)),
-            0,
+            (0, false),
             80,
             100,
         );
@@ -546,9 +552,72 @@ mod tests {
                 radius: 3.0,
             }))],
             None,
-            2,
+            (2, false),
             64,
             96,
+        );
+    }
+
+    #[test]
+    fn streamed_png_matches_buffered_flipped() {
+        use crate::modifiers::kinds::GaussianBlur;
+        for (label, turn) in [("mirror", 0), ("mirror180", 2)] {
+            assert_streamed_png_matches_buffered(
+                label,
+                vec![Modifier::new(ModifierKind::GaussianBlur(GaussianBlur {
+                    radius: 3.0,
+                }))],
+                Some((10.0, 6.0, 40.0, 70.0)),
+                (turn, true),
+                64,
+                96,
+            );
+        }
+    }
+
+    #[test]
+    fn a_flipped_export_matches_the_flipped_view() {
+        let (w, h) = (3u32, 2u32);
+        let px: Vec<u8> = (0..w * h).flat_map(|i| [i as u8, 0, 0, 255]).collect();
+        let reds = |data: &ExportData| {
+            let (ow, oh, rgba) = render_still_rgba(data).unwrap();
+            let rows: Vec<Vec<u8>> = (0..oh)
+                .map(|y| (0..ow).map(|x| rgba[((y * ow + x) * 4) as usize]).collect())
+                .collect();
+            rows
+        };
+        let mut program = crate::wgpu::view_program::ViewProgram::default();
+        program.set_image(crate::wgpu::media::image_data::ImageData::new(
+            px.clone(),
+            w,
+            h,
+        ));
+        let mk = |p: &crate::wgpu::view_program::ViewProgram| ExportData {
+            source: ExportSource::Frames {
+                frames: vec![ExportFrame {
+                    pixels: Arc::new(px.clone()),
+                    delay: Duration::ZERO,
+                }],
+                still_index: 0,
+            },
+            width: w,
+            height: h,
+            modifiers: Vec::new(),
+            rotation: p.rotation(),
+            mirrored: p.mirrored(),
+            trim: None,
+        };
+        program.flip_horizontal();
+        assert_eq!(reds(&mk(&program)), vec![vec![2, 1, 0], vec![5, 4, 3]]);
+        program.flip_horizontal();
+        assert_eq!(reds(&mk(&program)), vec![vec![0, 1, 2], vec![3, 4, 5]]);
+        program.flip_vertical();
+        assert_eq!(reds(&mk(&program)), vec![vec![3, 4, 5], vec![0, 1, 2]]);
+        program.rotate();
+        assert_eq!(
+            reds(&mk(&program)),
+            vec![vec![0, 3], vec![1, 4], vec![2, 5]],
+            "a vertical flip then a clockwise turn"
         );
     }
 
@@ -559,7 +628,7 @@ mod tests {
             "vignette",
             vec![Modifier::new(ModifierKind::Vignette(Vignette::default()))],
             None,
-            0,
+            (0, false),
             72,
             88,
         );
@@ -581,6 +650,7 @@ mod tests {
             height: 16,
             modifiers: mods,
             rotation,
+            mirrored: false,
             trim: None,
         };
 
@@ -635,6 +705,7 @@ mod tests {
             height: h,
             modifiers,
             rotation: 0,
+            mirrored: false,
             trim: None,
         }
     }
@@ -718,6 +789,7 @@ mod tests {
             height: h,
             modifiers: vec![Modifier::new(ModifierKind::Text(text))],
             rotation: 0,
+            mirrored: false,
             trim: None,
         };
 
@@ -757,6 +829,7 @@ mod tests {
             height: h,
             modifiers: vec![Modifier::new(ModifierKind::Drawing(drawing))],
             rotation: 0,
+            mirrored: false,
             trim: None,
         };
 
@@ -808,6 +881,7 @@ mod tests {
                 Modifier::new(ModifierKind::ChromaticAberration(ca)),
             ],
             rotation: 0,
+            mirrored: false,
             trim: None,
         };
 
@@ -864,6 +938,7 @@ mod tests {
                 radius: 4.0,
             }))],
             rotation: 0,
+            mirrored: false,
             trim: None,
         };
 
@@ -926,6 +1001,7 @@ mod tests {
                 Modifier::new(ModifierKind::Posterize(Posterize { levels: 6 })),
             ],
             rotation: 0,
+            mirrored: false,
             trim: None,
         };
 

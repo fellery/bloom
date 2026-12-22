@@ -943,6 +943,7 @@ fn golden_drawing_multi_tile() {
         height: GOLDEN_H,
         modifiers: chain,
         rotation: 0,
+        mirrored: false,
         trim: None,
     };
     let (_, _, cpu_img) = render_still_rgba(&data).expect("render");

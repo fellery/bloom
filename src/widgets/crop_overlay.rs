@@ -113,7 +113,23 @@ impl CropOverlay {
         Some((min, max))
     }
 
-    fn remap_handle(h: Handle, rotation: u8) -> Handle {
+    fn remap_handle(h: Handle, rotation: u8, mirrored: bool) -> Handle {
+        let h = Self::unturn_handle(h, rotation);
+        if !mirrored {
+            return h;
+        }
+        match h {
+            Handle::TL => Handle::TR,
+            Handle::TR => Handle::TL,
+            Handle::ML => Handle::MR,
+            Handle::MR => Handle::ML,
+            Handle::BL => Handle::BR,
+            Handle::BR => Handle::BL,
+            other => other,
+        }
+    }
+
+    fn unturn_handle(h: Handle, rotation: u8) -> Handle {
         match rotation % 4 {
             0 => h,
             1 => match h {
@@ -155,7 +171,11 @@ impl CropOverlay {
 
     #[cfg(test)]
     fn hit_handle(&self, local: Vec2) -> Handle {
-        Self::remap_handle(self.hit_screen_handle(local), self.program.rotation())
+        Self::remap_handle(
+            self.hit_screen_handle(local),
+            self.program.rotation(),
+            self.program.mirrored(),
+        )
     }
 
     fn hit_screen_handle(&self, local: Vec2) -> Handle {
@@ -513,7 +533,11 @@ impl Widget<Message, Theme, Renderer> for CropOverlay {
             mouse::Event::ButtonPressed(mouse::Button::Left) => {
                 let Some(local) = local else { return };
                 let screen_handle = self.hit_screen_handle(local);
-                let handle = Self::remap_handle(screen_handle, self.program.rotation());
+                let handle = Self::remap_handle(
+                    screen_handle,
+                    self.program.rotation(),
+                    self.program.mirrored(),
+                );
                 let iw = self.img_w.max(1.0);
                 let ih = self.img_h.max(1.0);
                 let start_uv = self
@@ -765,6 +789,57 @@ mod tests {
                 "dragging the crop by {by:?} changed its size instead of \
                  stopping it at the image border"
             );
+        }
+    }
+
+    #[test]
+    fn every_handle_grabs_the_corner_under_it_when_turned_or_flipped() {
+        let rect = [50.0, 80.0, 300.0, 150.0];
+        let [x, y, w, h] = rect;
+        let image_point = |hd: Handle| match hd {
+            Handle::TL => vec2(x, y),
+            Handle::TC => vec2(x + w / 2.0, y),
+            Handle::TR => vec2(x + w, y),
+            Handle::ML => vec2(x, y + h / 2.0),
+            Handle::MR => vec2(x + w, y + h / 2.0),
+            Handle::BL => vec2(x, y + h),
+            Handle::BC => vec2(x + w / 2.0, y + h),
+            Handle::BR => vec2(x + w, y + h),
+            other => panic!("{other:?} is not an edge handle"),
+        };
+        for rotation in 0..4 {
+            for flips in 0..3 {
+                let mut o = overlay(rect, rotation);
+                match flips {
+                    1 => o.program.flip_horizontal(),
+                    2 => o.program.flip_vertical(),
+                    _ => {}
+                }
+                let (tl, br) = o.crop_screen().unwrap();
+                let mid = (tl + br) / 2.0;
+                for at in [
+                    tl,
+                    vec2(mid.x, tl.y),
+                    vec2(br.x, tl.y),
+                    vec2(tl.x, mid.y),
+                    vec2(br.x, mid.y),
+                    vec2(tl.x, br.y),
+                    vec2(mid.x, br.y),
+                    br,
+                ] {
+                    let grabbed = o.hit_handle(at);
+                    let p = image_point(grabbed);
+                    let drawn = o
+                        .program
+                        .image_uv_to_screen(vec2(p.x / W, p.y / H))
+                        .unwrap();
+                    assert!(
+                        (drawn - at).length() < 1.0,
+                        "turned {rotation}, flip {flips}: the cursor at {at:?} grabbed \
+                         {grabbed:?}, which is drawn at {drawn:?}"
+                    );
+                }
+            }
         }
     }
 

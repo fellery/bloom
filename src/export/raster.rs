@@ -145,6 +145,7 @@ fn fill_row_from_band(row: &mut [u8], oy: u32, ctx: &BandCtx) {
             2 => (g.cw - 1 - ox, g.ch - 1 - oy),
             _ => (ox, oy),
         };
+        let cx = if g.mirrored { g.cw - 1 - cx } else { cx };
 
         let fx = g.cx0 + cx;
         let fy = g.cy0 + cy;
@@ -181,6 +182,7 @@ fn fill_row(row: &mut [u8], oy: u32, ctx: &ExportCtx) {
             3 => (g.cw - 1 - oy, ox),
             _ => unreachable!(),
         };
+        let cx = if g.mirrored { g.cw - 1 - cx } else { cx };
 
         let fx = g.cx0 + cx;
         let fy = g.cy0 + cy;

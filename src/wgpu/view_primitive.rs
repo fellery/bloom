@@ -31,6 +31,7 @@ pub struct ViewPrimitive {
     pub scale: f32,
     pub pan_ndc: Vec2,
     pub rotation: u8,
+    pub mirrored: bool,
     pub bounds: Rectangle,
     pub show_checkerboard: bool,
     pub checker_uniforms: CheckerboardUniforms,
@@ -81,6 +82,7 @@ impl Primitive for ViewPrimitive {
             vec2(self.bounds.width, self.bounds.height),
             self.pan_ndc,
             self.rotation,
+            self.mirrored,
             self.doc_region,
             self.doc_size,
         );

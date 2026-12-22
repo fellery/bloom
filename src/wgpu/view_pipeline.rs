@@ -110,6 +110,7 @@ pub(crate) struct ViewGeometry {
     pub scale: f32,
     pub pan_ndc: Vec2,
     pub rotation: u8,
+    pub mirrored: bool,
 }
 
 impl ViewGeometry {
@@ -182,6 +183,7 @@ pub(crate) fn place_tile(tile: [f32; 4], g: ViewGeometry) -> Option<TilePlacemen
     let transform = Mat4::from_scale(vec3(g.scale, g.scale, 1.0))
         * Mat4::from_translation(vec3(g.pan_ndc.x, g.pan_ndc.y, 0.0))
         * Mat4::from_rotation_z(angle)
+        * Mat4::from_scale(vec3(if g.mirrored { -1.0 } else { 1.0 }, 1.0, 1.0))
         * Mat4::from_translation(vec3(offset.x, offset.y, 0.0))
         * Mat4::from_scale(vec3(aspect.x, aspect.y, 1.0));
 
@@ -342,6 +344,7 @@ impl ViewPipeline {
         viewport: Vec2,
         pan_ndc: Vec2,
         rotation: u8,
+        mirrored: bool,
         doc_region: [f32; 4],
         doc_size: Vec2,
     ) {
@@ -392,6 +395,7 @@ impl ViewPipeline {
             scale,
             pan_ndc,
             rotation,
+            mirrored,
         };
 
         for tile in &mut source.tiles {
@@ -769,6 +773,7 @@ mod display_harness {
             scale,
             pan_ndc: pan,
             rotation: 0,
+            mirrored: false,
         }
     }
 
@@ -827,6 +832,36 @@ mod display_harness {
             hi = hi.max(vec2(q[2], q[3]));
         }
         (hi - lo) * 0.5 * g.viewport
+    }
+
+    #[test]
+    fn a_mirrored_view_draws_the_left_tile_on_the_right() {
+        let g = geometry_sized([0.0, 0.0, SRC, SRC], vec2(SRC, SRC), 0.02, Vec2::ZERO);
+        let left_tile = [0.0, 0.0, SRC / 2.0, SRC];
+        for rotation in 0..4u8 {
+            for mirrored in [false, true] {
+                let p = place_tile(
+                    left_tile,
+                    ViewGeometry {
+                        rotation,
+                        mirrored,
+                        ..g
+                    },
+                )
+                .unwrap();
+                let center = (p.ndc.0 + p.ndc.1) * 0.5;
+                let side = match (rotation, mirrored) {
+                    (0, false) | (2, true) => -Vec2::X,
+                    (0, true) | (2, false) => Vec2::X,
+                    (1, false) | (3, true) => Vec2::Y,
+                    _ => -Vec2::Y,
+                };
+                assert!(
+                    center.normalize().dot(side) > 0.99,
+                    "turned {rotation}, mirrored {mirrored}: the left half landed at {center:?}"
+                );
+            }
+        }
     }
 
     #[test]

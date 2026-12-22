@@ -547,6 +547,9 @@ fn update_inner(
             for _ in 0..program.rotation() % 4 {
                 (ix, iy) = (iy, -ix);
             }
+            if program.mirrored() {
+                ix = -ix;
+            }
             if let (Some((iw, ih)), Some((x, y, w, h))) =
                 (program.crop_overlay_bounds(i), program.crop_overlay_rect(i))
                 && let Some(c) = program

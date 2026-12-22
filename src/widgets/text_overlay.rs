@@ -16,7 +16,7 @@
 
 use std::borrow::Cow;
 
-use glam::{Vec2, vec2};
+use glam::{Mat2, Vec2, vec2};
 use iced::advanced::Renderer as _;
 use iced::advanced::clipboard::Kind as ClipboardKind;
 use iced::advanced::graphics::geometry::{Frame, Path, Renderer as GeometryRenderer, Stroke};
@@ -157,7 +157,7 @@ impl TextOverlay {
         }
     }
 
-    fn frame(&self, idx: usize, t: &Text) -> Option<(Vec2, f32, f32)> {
+    fn frame(&self, idx: usize, t: &Text) -> Option<(Vec2, f32, Mat2)> {
         let (sw, sh) = self.program.stage_input_size(idx)?;
         let uv = vec2(t.x, t.y);
         let anchor = self.program.stage_uv_to_screen(idx, uv)?;
@@ -169,7 +169,9 @@ impl TextOverlay {
             .program
             .stage_uv_to_screen(idx, uv + vec2(0.0, 1.0 / sh as f32))?
             - anchor;
-        Some((anchor, (ex.length() + ey.length()) * 0.5, ex.y.atan2(ex.x)))
+        let axes = Mat2::from_cols(ex.normalize_or_zero(), ey.normalize_or_zero());
+        let text_turn = Mat2::from_angle(t.rotation.to_radians());
+        Some((anchor, (ex.length() + ey.length()) * 0.5, axes * text_turn))
     }
 
     fn px_scale(&self) -> f32 {
@@ -177,17 +179,23 @@ impl TextOverlay {
             .map_or_else(|| self.program.scale(), |f| f.1)
     }
 
-    fn angle(&self) -> f32 {
-        let turn = self.frame(self.idx, &self.text).map_or(0.0, |f| f.2);
-        self.text.rotation.to_radians() + turn
+    fn to_screen(&self) -> Mat2 {
+        self.frame(self.idx, &self.text).map_or_else(
+            || Mat2::from_angle(self.text.rotation.to_radians()),
+            |f| f.2,
+        )
+    }
+
+    fn view_mirrored(&self) -> bool {
+        self.frame(self.idx, &self.text)
+            .is_some_and(|f| f.2.determinant() < 0.0)
     }
 
     fn other_box(&self, other: &OtherText) -> Option<(Vec2, Vec2, [Vec2; 4])> {
         let t = &other.text;
-        let (anchor, k, turn) = self.frame(other.idx, t)?;
+        let (anchor, k, map) = self.frame(other.idx, t)?;
         let h = self.half_extents_of(t, other.block_w, other.block_h, k);
-        let (s, c) = (t.rotation.to_radians() + turn).sin_cos();
-        let rot = |v: Vec2| vec2(v.x * c - v.y * s, v.x * s + v.y * c);
+        let rot = |v: Vec2| map * v;
         let corners = [
             anchor + rot(vec2(-h.x, -h.y)),
             anchor + rot(vec2(h.x, -h.y)),
@@ -202,10 +210,10 @@ impl TextOverlay {
             let Some((anchor, h, _)) = self.other_box(other) else {
                 continue;
             };
-            let turn = self.frame(other.idx, &other.text).map_or(0.0, |f| f.2);
-            let (s, c) = (-(other.text.rotation.to_radians() + turn)).sin_cos();
-            let d = local - anchor;
-            let unrot = vec2(d.x * c - d.y * s, d.x * s + d.y * c);
+            let Some((_, _, map)) = self.frame(other.idx, &other.text) else {
+                continue;
+            };
+            let unrot = map.transpose() * (local - anchor);
             if unrot.x.abs() <= h.x + EDGE_BAND && unrot.y.abs() <= h.y + EDGE_BAND {
                 return Some(other.idx);
             }
@@ -278,8 +286,7 @@ impl TextOverlay {
     }
 
     fn rotate(&self, v: Vec2) -> Vec2 {
-        let (s, c) = self.angle().sin_cos();
-        vec2(v.x * c - v.y * s, v.x * s + v.y * c)
+        self.to_screen() * v
     }
 
     fn corners_for(&self, anchor: Vec2, h: Vec2) -> [Vec2; 4] {
@@ -328,8 +335,7 @@ impl TextOverlay {
     }
 
     fn unrotate(&self, v: Vec2) -> Vec2 {
-        let (s, c) = (-self.angle()).sin_cos();
-        vec2(v.x * c - v.y * s, v.x * s + v.y * c)
+        self.to_screen().transpose() * v
     }
 
     fn publish_drag(
@@ -366,7 +372,10 @@ impl TextOverlay {
                 };
                 let a0 = drag.start_cursor - anchor;
                 let a1 = local - anchor;
-                let delta = a1.y.atan2(a1.x) - a0.y.atan2(a0.x);
+                let mut delta = a1.y.atan2(a1.x) - a0.y.atan2(a0.x);
+                if self.view_mirrored() {
+                    delta = -delta;
+                }
                 let mut deg = drag.start_rotation + delta.to_degrees();
                 if shift {
                     deg = (deg / ROTATION_SNAP).round() * ROTATION_SNAP;
@@ -1094,6 +1103,44 @@ mod tests {
             [lo, vec2(hi.x, lo.y), hi, vec2(lo.x, hi.y)]
                 .map(|c| p.image_uv_to_screen(c / doc).expect("on screen")),
         )
+    }
+
+    #[test]
+    fn the_box_follows_the_text_when_the_view_is_turned_or_flipped() {
+        let t = Text {
+            rotation: 30.0,
+            ..text(0.4)
+        };
+        for turns in 0..4 {
+            for flips in 0..3 {
+                let mut p = program(vec![Modifier::new(ModifierKind::Text(t.clone()))], turns);
+                match flips {
+                    1 => p.flip_horizontal(),
+                    2 => p.flip_vertical(),
+                    _ => {}
+                }
+                let o = TextOverlay::new(p.clone(), Some((0, &t)), vec![]);
+                let anchor = o.anchor_screen().unwrap();
+                let k = o.px_scale();
+                let h = o.half_extents();
+                let turn = Mat2::from_angle(t.rotation.to_radians());
+                let size = vec2(W as f32, H as f32);
+                for (corner, local) in o.corners_for(anchor, h).into_iter().zip([
+                    vec2(-h.x, -h.y),
+                    vec2(h.x, -h.y),
+                    vec2(h.x, h.y),
+                    vec2(-h.x, h.y),
+                ]) {
+                    let uv = vec2(t.x, t.y) + turn * (local / k) / size;
+                    let want = p.stage_uv_to_screen(0, uv).unwrap();
+                    assert!(
+                        (corner - want).length() < 0.5,
+                        "turned {turns}, flip {flips}: box corner {local:?} drawn at \
+                         {corner:?}, but that point of the text is at {want:?}"
+                    );
+                }
+            }
+        }
     }
 
     fn box_on_screen(p: &ViewProgram, idx: usize, t: &Text) -> (Vec2, Vec2) {

@@ -24,6 +24,7 @@ pub fn view<'a>(
     mode: Mode,
     scale: f32,
     rotation: u8,
+    mirrored: bool,
     focus_scale: bool,
     show_info: bool,
     show_edit: bool,
@@ -108,6 +109,17 @@ pub fn view<'a>(
             Position::Top,
             keymap,
             Action::RotateCw,
+        ),
+        with_tooltip_key(
+            svg_button_toggle(
+                include_bytes!("../../assets/icons/flip.svg"),
+                Message::FlipHorizontal,
+                mirrored,
+            ),
+            "Flip view",
+            Position::Top,
+            keymap,
+            Action::FlipHorizontal,
         ),
     ]
     .spacing(2)

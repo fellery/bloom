@@ -36,6 +36,8 @@ pub enum Action {
     UiScaleReset,
     RotateCw,
     RotateCcw,
+    FlipHorizontal,
+    FlipVertical,
     ToolSelect,
     ToolCrop,
     ToolDraw,
@@ -106,6 +108,8 @@ impl Action {
             Self::UiScaleReset => "UI scale reset".into(),
             Self::RotateCw => "Rotate clockwise".into(),
             Self::RotateCcw => "Rotate counter-clockwise".into(),
+            Self::FlipHorizontal => "Flip horizontally".into(),
+            Self::FlipVertical => "Flip vertically".into(),
             Self::ToolSelect => "Select tool".into(),
             Self::ToolCrop => "Crop tool".into(),
             Self::ToolDraw => "Draw tool".into(),
@@ -148,6 +152,8 @@ impl Action {
             Self::UiScaleReset => "Reset the application UI scale to 100%",
             Self::RotateCw => "Rotate the image 90° clockwise",
             Self::RotateCcw => "Rotate the image 90° counter-clockwise",
+            Self::FlipHorizontal => "Mirror the image left to right",
+            Self::FlipVertical => "Mirror the image top to bottom",
             Self::ToolSelect => "Switch to the select tool",
             Self::ToolCrop => "Switch to the crop tool",
             Self::ToolDraw => "Switch to the draw tool",
@@ -185,6 +191,8 @@ impl Action {
             | Self::ExportImage => KeyCategory::Navigation,
             Self::RotateCw
             | Self::RotateCcw
+            | Self::FlipHorizontal
+            | Self::FlipVertical
             | Self::ZoomIn
             | Self::ZoomOut
             | Self::ZoomFit
@@ -231,6 +239,8 @@ impl Action {
             Action::ExportImage,
             Action::RotateCw,
             Action::RotateCcw,
+            Action::FlipHorizontal,
+            Action::FlipVertical,
             Action::ZoomIn,
             Action::ZoomOut,
             Action::ZoomFit,
@@ -585,6 +595,14 @@ impl Default for Keymap {
                 code: key::Code::KeyR,
             },
         );
+        let shifted = |code| KeyBinding {
+            ctrl: false,
+            shift: true,
+            alt: false,
+            code,
+        };
+        m.insert(Action::FlipHorizontal, shifted(key::Code::KeyH));
+        m.insert(Action::FlipVertical, shifted(key::Code::KeyV));
         m.insert(Action::ToolSelect, n(key::Code::KeyS));
         m.insert(Action::ToolCrop, n(key::Code::KeyC));
         m.insert(Action::ToolDraw, n(key::Code::KeyD));
@@ -685,6 +703,8 @@ pub(crate) struct KeymapFile {
     pub ui_scale_reset: Option<String>,
     pub rotate_cw: Option<String>,
     pub rotate_ccw: Option<String>,
+    pub flip_horizontal: Option<String>,
+    pub flip_vertical: Option<String>,
     pub tool_select: Option<String>,
     pub tool_crop: Option<String>,
     pub tool_draw: Option<String>,
@@ -743,6 +763,8 @@ impl From<&Keymap> for KeymapFile {
             ui_scale_reset: bind(Action::UiScaleReset),
             rotate_cw: bind(Action::RotateCw),
             rotate_ccw: bind(Action::RotateCcw),
+            flip_horizontal: bind(Action::FlipHorizontal),
+            flip_vertical: bind(Action::FlipVertical),
             tool_select: bind(Action::ToolSelect),
             tool_crop: bind(Action::ToolCrop),
             tool_draw: bind(Action::ToolDraw),
@@ -796,6 +818,8 @@ impl From<KeymapFile> for Keymap {
             (f.ui_scale_reset, Action::UiScaleReset),
             (f.rotate_cw, Action::RotateCw),
             (f.rotate_ccw, Action::RotateCcw),
+            (f.flip_horizontal, Action::FlipHorizontal),
+            (f.flip_vertical, Action::FlipVertical),
             (f.tool_select, Action::ToolSelect),
             (f.tool_crop, Action::ToolCrop),
             (f.tool_draw, Action::ToolDraw),

@@ -61,6 +61,7 @@ mod tests {
             height: H,
             modifiers: modifiers.to_vec(),
             rotation: 0,
+            mirrored: false,
             trim: None,
         };
 

@@ -163,6 +163,8 @@ pub enum Message {
     ToggleBottomBar,
     RotateCw,
     RotateCcw,
+    FlipHorizontal,
+    FlipVertical,
     Exit,
     ToggleEditPanel,
     ToggleCheckerboard,
@@ -248,6 +250,16 @@ impl App {
             Message::RotateCcw => {
                 if self.gallery.current().is_some() {
                     self.program.rotate_ccw();
+                }
+            }
+            Message::FlipHorizontal => {
+                if self.gallery.current().is_some() {
+                    self.program.flip_horizontal();
+                }
+            }
+            Message::FlipVertical => {
+                if self.gallery.current().is_some() {
+                    self.program.flip_vertical();
                 }
             }
             Message::Fit => {
@@ -780,6 +792,8 @@ impl App {
             Some(Action::UiScaleReset) => Task::done(Message::UiScaleReset),
             Some(Action::RotateCw) => Task::done(Message::RotateCw),
             Some(Action::RotateCcw) => Task::done(Message::RotateCcw),
+            Some(Action::FlipHorizontal) => Task::done(Message::FlipHorizontal),
+            Some(Action::FlipVertical) => Task::done(Message::FlipVertical),
             Some(Action::ToolSelect) => Task::done(EditMsg::SelectTool(Tool::Select).into()),
             Some(Action::ToolCrop) => Task::done(EditMsg::SelectTool(Tool::Crop).into()),
             Some(Action::ToolDraw) => Task::done(EditMsg::SelectTool(Tool::Draw).into()),
@@ -994,6 +1008,7 @@ impl App {
                 self.mode,
                 self.program.zoom(),
                 self.program.rotation(),
+                self.program.mirrored(),
                 self.focus_scale,
                 self.config.show_info,
                 self.config.show_edit,
@@ -1260,8 +1275,17 @@ mod tests {
             width: 800.0,
             height: 800.0,
         });
-        for rotation in 0..4u8 {
+        for orientation in 0..8u8 {
+            let rotation = orientation % 4;
             app.program.set_base_rotation(rotation);
+            if orientation >= 4 {
+                let flip = messages(
+                    app.handle_key(Physical::Code(Code::KeyH), keyboard::Modifiers::SHIFT),
+                );
+                assert!(matches!(flip[..], [Message::FlipHorizontal]), "{flip:?}");
+                let _ = app.update(Message::FlipHorizontal);
+                assert!(app.program.mirrored());
+            }
             let _ = app.update(EditMsg::SelectTool(Tool::Crop).into());
             let i = app.program.crop_edit_target().unwrap();
             let _ = app.update(EditMsg::SetCropRect(i, 100.0, 100.0, 100.0, 100.0).into());
@@ -1289,7 +1313,7 @@ mod tests {
                 let moved = (center(&app) - before).normalize_or_zero();
                 assert!(
                     (moved - want).length() < 1e-3,
-                    "rotation {rotation}: {code:?} moved the crop {moved:?} on screen"
+                    "orientation {orientation}: {code:?} moved the crop {moved:?} on screen"
                 );
             }
             assert_eq!(app.gallery.position(), 0, "an arrow changed the image");

@@ -60,6 +60,12 @@
 //! each crop is rescaled by the share of its stage it covered, so the same
 //! framing lands on a photo of another size; a locked ratio is then re-fitted,
 //! since equal shares of a differently shaped image are a different shape.
+//!
+//! The view's orientation is a mirror followed by quarter turns. A flip on
+//! screen is folded into that pair rather than stored as its own step: a
+//! horizontal flip negates the turns and toggles the mirror, and a vertical one
+//! is that plus a half turn. So every reader -- the quad, the tiles, export, the
+//! loupe, the crop handles, arrow nudges -- handles one flag next to rotation.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -186,6 +192,7 @@ pub struct ViewProgram {
     cursor_image_pos: Option<Vec2>,
     panning: bool,
     rotation: u8,
+    mirrored: bool,
     pub modifiers: Arc<Vec<Modifier>>,
     pub crop_tool_active: bool,
     pub crop_ratio: crate::modifiers::kinds::CropRatio,
@@ -243,6 +250,7 @@ impl Default for ViewProgram {
             cursor_image_pos: None,
             panning: false,
             rotation: 0,
+            mirrored: false,
             mipmap_zoom_out: true,
             smooth_zoom_in: false,
             loop_animations: true,
@@ -394,7 +402,36 @@ impl ViewProgram {
 
     pub fn set_base_rotation(&mut self, quarter_turns: u8) {
         self.rotation = quarter_turns % 4;
+        self.mirrored = false;
         self.fit();
+    }
+
+    pub fn flip_horizontal(&mut self) {
+        self.rotation = (4 - self.rotation) % 4;
+        self.mirrored = !self.mirrored;
+        self.after_rotate(vec2(-self.offset.x, self.offset.y));
+    }
+
+    pub fn flip_vertical(&mut self) {
+        self.rotation = (6 - self.rotation) % 4;
+        self.mirrored = !self.mirrored;
+        self.after_rotate(vec2(self.offset.x, -self.offset.y));
+    }
+
+    pub fn mirrored(&self) -> bool {
+        self.mirrored
+    }
+
+    /// Maps an offset on screen, in whole pixels, to the document offset it
+    /// covers: undoes the quarter turns, then the mirror.
+    pub fn screen_offset_to_doc(&self, dx: i64, dy: i64) -> (i64, i64) {
+        let (x, y) = match self.rotation % 4 {
+            0 => (dx, dy),
+            1 => (dy, -dx),
+            2 => (-dx, -dy),
+            _ => (-dy, dx),
+        };
+        if self.mirrored { (-x, y) } else { (x, y) }
     }
 
     pub fn rotate(&mut self) {
@@ -472,6 +509,7 @@ impl ViewProgram {
         Mat4::from_scale(vec3(s, s, 1.0))
             * Mat4::from_translation(vec3(pan_ndc.x, pan_ndc.y, 0.0))
             * Mat4::from_rotation_z(angle)
+            * Mat4::from_scale(vec3(if self.mirrored { -1.0 } else { 1.0 }, 1.0, 1.0))
             * Mat4::from_scale(vec3(aspect.x, aspect.y, 1.0))
     }
 
@@ -516,6 +554,7 @@ impl ViewProgram {
         self.cursor_image_pos = Some(self.image_size / 2.0);
         self.panning = false;
         self.rotation = 0;
+        self.mirrored = false;
         self.uploaded_mipmap_zoom_out = self.mipmap_zoom_out;
         self.reframe_crops(&framing);
     }
@@ -559,6 +598,7 @@ impl ViewProgram {
         self.cursor_image_pos = Some(self.image_size / 2.0);
         self.panning = false;
         self.rotation = 0;
+        self.mirrored = false;
         self.uploaded_mipmap_zoom_out = self.mipmap_zoom_out;
         self.reframe_crops(&framing);
     }
@@ -1177,6 +1217,7 @@ impl ViewProgram {
             height,
             modifiers: self.modifiers.as_ref().clone(),
             rotation: self.rotation,
+            mirrored: self.mirrored,
             trim: self.active_trim(duration),
         }
     }
@@ -1193,6 +1234,7 @@ impl ViewProgram {
             height: info.height,
             modifiers: self.modifiers.as_ref().clone(),
             rotation: self.rotation,
+            mirrored: self.mirrored,
             trim: self.active_trim(info.duration),
         }
     }
@@ -1205,6 +1247,7 @@ impl ViewProgram {
         (img.y as i64).hash(&mut hasher);
         image.id.hash(&mut hasher);
         self.rotation.hash(&mut hasher);
+        self.mirrored.hash(&mut hasher);
         hash_modifiers(&self.modifiers).hash(&mut hasher);
         Some(hasher.finish())
     }
@@ -1278,13 +1321,8 @@ impl ViewProgram {
         }
 
         let coord = |row: i64, col: i64| -> (i64, i64) {
-            match self.rotation {
-                0 => (cx - half + col, cy - half + row),
-                1 => (cx - half + row, cy + half - col),
-                2 => (cx + half - col, cy + half - row),
-                3 => (cx + half - row, cy - half + col),
-                _ => unreachable!(),
-            }
+            let (dx, dy) = self.screen_offset_to_doc(col - half, row - half);
+            (cx + dx, cy + dy)
         };
 
         let mut pixels = vec![0u8; (size * size * 4) as usize];
@@ -1313,13 +1351,8 @@ impl ViewProgram {
         let (ocx, ocy) = self.cursor_doc_pixel(cx, cy);
 
         let ocoord = |row: i64, col: i64| -> (i64, i64) {
-            match self.rotation {
-                0 => (ocx - half + col, ocy - half + row),
-                1 => (ocx - half + row, ocy + half - col),
-                2 => (ocx + half - col, ocy + half - row),
-                3 => (ocx + half - row, ocy - half + col),
-                _ => unreachable!(),
-            }
+            let (dx, dy) = self.screen_offset_to_doc(col - half, row - half);
+            (ocx + dx, ocy + dy)
         };
 
         let (y0, y1) = {
@@ -1397,13 +1430,8 @@ impl ViewProgram {
             self.with_staged(text, drawing, image, |staged, sw, sh| {
                 for row in 0..size as i64 {
                     for col in 0..size as i64 {
-                        let (sx, sy) = match self.rotation {
-                            0 => (ocx - half + col, ocy - half + row),
-                            1 => (ocx - half + row, ocy + half - col),
-                            2 => (ocx + half - col, ocy + half - row),
-                            3 => (ocx + half - row, ocy - half + col),
-                            _ => unreachable!(),
-                        };
+                        let (dx, dy) = self.screen_offset_to_doc(col - half, row - half);
+                        let (sx, sy) = (ocx + dx, ocy + dy);
                         if sx < 0 || sy < 0 || sx >= sw as i64 || sy >= sh as i64 {
                             continue;
                         }
@@ -1476,6 +1504,7 @@ impl Program<Message> for ViewProgram {
             scale: s,
             pan_ndc,
             rotation: self.rotation,
+            mirrored: self.mirrored,
             bounds,
             show_checkerboard: self.show_checkerboard,
             checker_uniforms: self.checker_uniforms,
@@ -3197,6 +3226,66 @@ mod document_size_tests {
                 (after - before).length() < 1.0,
                 "turn {turn}: the pixel at the center moved from {before:?} to {after:?}"
             );
+        }
+    }
+
+    #[test]
+    fn flipping_mirrors_the_view_and_keeps_the_pixel_at_the_center() {
+        let mut p = program(vec![], 1600, 1200);
+        p.set_bounds(bounds(400.0, 300.0));
+        p.set_scale(2.0, vec2(60.0, 220.0));
+        let center = p.viewport_center();
+        let before = p.screen_to_image_coords(center).unwrap();
+        let right = center + vec2(10.0, 0.0);
+        let below = center + vec2(0.0, 10.0);
+        for (step, turns, vertical) in [(1, 0, false), (2, 1, true), (3, 3, false), (4, 2, true)] {
+            for _ in 0..turns {
+                p.rotate();
+            }
+            let was = (
+                p.screen_to_image_coords(right).unwrap(),
+                p.screen_to_image_coords(below).unwrap(),
+            );
+            if vertical {
+                p.flip_vertical();
+            } else {
+                p.flip_horizontal();
+            }
+            let at_center = p.screen_to_image_coords(center).unwrap();
+            assert!(
+                (at_center - before).length() < 1.0,
+                "flip {step}: the pixel at the center moved from {before:?} to {at_center:?}"
+            );
+            let now = (
+                p.screen_to_image_coords(right).unwrap(),
+                p.screen_to_image_coords(below).unwrap(),
+            );
+            let (mirror_of_right, mirror_of_below) = if vertical {
+                (was.0, 2.0 * before - was.1)
+            } else {
+                (2.0 * before - was.0, was.1)
+            };
+            assert!(
+                (now.0 - mirror_of_right).length() < 1.0
+                    && (now.1 - mirror_of_below).length() < 1.0,
+                "flip {step}: right of center went {:?} -> {:?}, below went {:?} -> {:?}",
+                was.0,
+                now.0,
+                was.1,
+                now.1
+            );
+            for (dx, dy) in [(3i64, 0i64), (0, 3), (-2, 5)] {
+                let (ix, iy) = p.screen_offset_to_doc(dx, dy);
+                let moved = p
+                    .screen_to_image_coords(center + vec2(dx as f32, dy as f32) * 2.0)
+                    .unwrap()
+                    - before;
+                assert!(
+                    (moved - vec2(ix as f32, iy as f32)).length() < 1.0,
+                    "flip {step}: a screen offset ({dx}, {dy}) covers {moved:?} of the \
+                     image at 2x, but the loupe reads ({ix}, {iy})"
+                );
+            }
         }
     }
 

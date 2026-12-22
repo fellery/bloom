@@ -492,6 +492,7 @@ mod tests {
             height: info.height,
             modifiers: vec![],
             rotation: 0,
+            mirrored: false,
             trim: None,
         };
         let t = std::time::Instant::now();
@@ -550,6 +551,7 @@ mod tests {
                 height: 24.0,
             }))],
             rotation: 1,
+            mirrored: false,
             trim: None,
         };
         do_export(data, &output, |_| {}).expect("export");
@@ -588,6 +590,7 @@ mod tests {
                 exposure: -10.0,
             }))],
             rotation: 0,
+            mirrored: false,
             trim: None,
         };
         do_export(data, &modified, |_| {}).expect("export with modifier");
@@ -655,6 +658,7 @@ mod tests {
             height: info.height,
             modifiers: Vec::new(),
             rotation: 0,
+            mirrored: false,
             trim: Some((Duration::from_secs(1), Duration::from_secs(3))),
         };
 
@@ -734,6 +738,7 @@ mod tests {
             height: info.height,
             modifiers: Vec::new(),
             rotation: 0,
+            mirrored: false,
             trim: Some((Duration::from_secs(2), Duration::from_secs(3))),
         };
         do_export(data, &output, |_| {}).expect("trimmed export");
@@ -805,6 +810,7 @@ mod tests {
             height: info.height,
             modifiers: Vec::new(),
             rotation: 0,
+            mirrored: false,
             trim: Some((Duration::from_millis(1500), Duration::from_millis(2500))),
         };
         do_export(data, &output, |_| {}).expect(
