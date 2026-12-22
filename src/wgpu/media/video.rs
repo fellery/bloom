@@ -31,6 +31,13 @@
 //! fps. They were one clamped value, so on a clip below 24 fps a step back
 //! landed on the same frame and seeking to the last frame found none.
 //!
+//! A packet or frame that fails to decode, convert or resample is skipped, as
+//! ffmpeg's own tools do; returning the error ended the decode thread, and one
+//! bad packet in a transport stream capture froze playback for good. Anything
+//! that still ends the thread drops its frame sender, and the player treats
+//! that disconnect as end of stream, so a seek sent to a dead thread ends
+//! playback instead of leaving it waiting.
+//!
 //! Opening waits for the first frame on the UI thread, so it also watches eos:
 //! a stream that reaches end of file without producing a frame would otherwise
 //! leave the decode thread waiting for a command and the UI waiting for a
@@ -176,6 +183,7 @@ pub struct VideoState {
     stepped: bool,
     ended: bool,
     stall_clock: Option<Duration>,
+    decoder_gone: bool,
 }
 
 impl VideoState {
@@ -225,6 +233,7 @@ impl VideoState {
             stepped: false,
             ended: false,
             stall_clock: None,
+            decoder_gone: false,
         })
     }
 
@@ -290,9 +299,17 @@ impl VideoState {
             match self.frame_rx.try_recv() {
                 Ok(f) if f.epoch != self.expected_epoch => continue,
                 Ok(f) => return Some(f),
-                Err(_) => return None,
+                Err(TryRecvError::Disconnected) => {
+                    self.decoder_gone = true;
+                    return None;
+                }
+                Err(TryRecvError::Empty) => return None,
             }
         }
+    }
+
+    fn stream_over(&self) -> bool {
+        self.decoder_gone || self.eos.load(Ordering::Acquire)
     }
 
     fn recv_until(&mut self, dur: Duration) -> Option<VideoFrame> {
@@ -438,6 +455,10 @@ impl VideoState {
     }
 
     fn poll_ended(&mut self) {
+        if self.decoder_gone {
+            self.ended = true;
+            return;
+        }
         if !self.eos.load(Ordering::Relaxed) {
             return;
         }
@@ -459,7 +480,7 @@ impl VideoState {
                 match self.recv_next() {
                     Some(f) => self.push_frame(f),
                     None => {
-                        if self.eos.load(Ordering::Relaxed) {
+                        if self.stream_over() {
                             self.awaiting_seek = false;
                             self.ended = true;
                         }
@@ -928,7 +949,9 @@ fn run_decode(
 
             let index = stream.index();
             if index == video_index {
-                decoder.send_packet(&packet).map_err(err)?;
+                if decoder.send_packet(&packet).is_err() {
+                    continue;
+                }
                 while decoder.receive_frame(&mut decoded).is_ok() {
                     let pts = ts_to_duration(decoded.pts().or_else(|| decoded.timestamp()), tb)
                         .saturating_sub(origin);
@@ -941,7 +964,10 @@ fn run_decode(
                     if pts < seek_target {
                         continue;
                     }
-                    let frame = build_frame(&mut scaler, &decoded, &mut rgba, pts, epoch)?;
+                    let Ok(frame) = build_frame(&mut scaler, &decoded, &mut rgba, pts, epoch)
+                    else {
+                        continue;
+                    };
                     match send_frame(frame_tx, cmd_rx, &mut pending_frames, frame) {
                         Flow::Continue => {}
                         Flow::Stop => return Ok(()),
@@ -955,7 +981,9 @@ fn run_decode(
                 && let (Some(adec), Some(resamp), Some(params)) =
                     (audio_decoder.as_mut(), resampler.as_mut(), audio.as_mut())
             {
-                adec.send_packet(&packet).map_err(err)?;
+                if adec.send_packet(&packet).is_err() {
+                    continue;
+                }
                 while adec.receive_frame(&mut decoded_audio).is_ok() {
                     let apts = ts_to_duration(
                         decoded_audio.pts().or_else(|| decoded_audio.timestamp()),
@@ -966,7 +994,9 @@ fn run_decode(
                         continue;
                     }
                     let mut out = ffmpeg::frame::Audio::empty();
-                    resamp.run(&decoded_audio, &mut out).map_err(err)?;
+                    if resamp.run(&decoded_audio, &mut out).is_err() {
+                        continue;
+                    }
                     let count = out.samples() * params.channels as usize;
                     let samples: &[f32] = bytemuck::cast_slice(&out.data(0)[..count * 4]);
                     match push_audio(params, cmd_rx, samples) {
@@ -993,7 +1023,9 @@ fn run_decode(
             if pts < seek_target {
                 continue;
             }
-            let frame = build_frame(&mut scaler, &decoded, &mut rgba, pts, epoch)?;
+            let Ok(frame) = build_frame(&mut scaler, &decoded, &mut rgba, pts, epoch) else {
+                continue;
+            };
             match send_frame(frame_tx, cmd_rx, &mut pending_frames, frame) {
                 Flow::Continue => {}
                 Flow::Stop => return Ok(()),
@@ -1284,6 +1316,118 @@ mod tests {
             (at.as_secs_f64() - 2.9).abs() < 0.02,
             "seeking one frame before the end of a 10 fps clip should show the last \
              frame at 2.9s, showed {at:?}"
+        );
+    }
+
+    fn walk_to_end(v: &mut VideoState) -> Duration {
+        let mut misses = 0;
+        while misses < 5 && !v.is_ended() {
+            match v.step(true) {
+                Some(_) => misses = 0,
+                None => misses += 1,
+            }
+        }
+        v.position()
+    }
+
+    #[test]
+    fn a_stream_that_changes_size_plays_to_the_end() {
+        let part = |name: &str, size: &str, offset: &str| {
+            let src = format!("testsrc=size={size}:rate=10:duration=1");
+            clip(
+                name,
+                &[
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &src,
+                    "-c:v",
+                    "mpeg2video",
+                    "-g",
+                    "5",
+                    "-output_ts_offset",
+                    offset,
+                    "-f",
+                    "mpegts",
+                ],
+            )
+        };
+        let (Some(a), Some(b)) = (
+            part("size_a.ts", "32x32", "0"),
+            part("size_b.ts", "64x48", "1"),
+        ) else {
+            return;
+        };
+        let path = a.with_file_name("size_change.ts");
+        let mut joined = std::fs::read(&a).unwrap();
+        joined.extend(std::fs::read(&b).unwrap());
+        std::fs::write(&path, joined).unwrap();
+        let mut v = VideoState::new(probe_video(&path).expect("probe")).expect("open");
+        let end = walk_to_end(&mut v);
+        assert!(
+            end >= Duration::from_millis(1800),
+            "playback of a stream whose frame size changes at 1s stopped at {end:?}"
+        );
+        assert_eq!(
+            (v.current.width, v.current.height),
+            (v.info.width, v.info.height),
+            "frames after the size change must keep the size the video opened at"
+        );
+    }
+
+    fn orphaned(awaiting_seek: bool) -> VideoState {
+        let (frame_tx, frame_rx) = crossbeam_channel::bounded(1);
+        drop(frame_tx);
+        let (cmd_tx, _) = crossbeam_channel::unbounded();
+        VideoState {
+            info: VideoInfo {
+                path: PathBuf::new(),
+                width: 1,
+                height: 1,
+                duration: Duration::from_secs(10),
+                avg_fps: 10.0,
+                frame_count: 100,
+                has_audio: false,
+                rotation: 0,
+                meta: VideoMeta::default(),
+            },
+            current: Arc::new(ImageData::new(vec![0; 4], 1, 1)),
+            frame_rx,
+            cmd_tx,
+            decode_thread: None,
+            audio: None,
+            clock: AvClock::new(),
+            eos: Arc::new(AtomicBool::new(false)),
+            frames: VecDeque::new(),
+            cursor: 0,
+            position: Duration::ZERO,
+            expected_epoch: 0,
+            awaiting_seek,
+            stepped: false,
+            ended: false,
+            stall_clock: None,
+            decoder_gone: false,
+        }
+    }
+
+    #[test]
+    fn playback_ends_when_the_decode_thread_is_gone() {
+        let mut seeking = orphaned(false);
+        seeking.seek(Duration::from_secs(1), true);
+        let mut playing = orphaned(false);
+        playing.play();
+        for _ in 0..3 {
+            seeking.present();
+            playing.present();
+        }
+        assert!(
+            seeking.is_ended() && !seeking.is_seeking(),
+            "a seek sent to a decode thread that has exited must end playback, \
+             not wait on it forever"
+        );
+        assert!(
+            playing.is_ended(),
+            "playback must end once the decode thread has exited"
         );
     }
 }
