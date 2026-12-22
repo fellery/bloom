@@ -20,6 +20,14 @@ use crate::styles::{
     key_chip_container_style, plain_icon_button_style, svg_inverse_style, svg_style, tooltip_style,
 };
 
+pub fn hex_color([r, g, b, a]: [u8; 4]) -> String {
+    if a == 255 {
+        format!("#{r:02X}{g:02X}{b:02X}")
+    } else {
+        format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
+    }
+}
+
 pub fn format_duration(d: Duration) -> String {
     let ms = d.as_millis();
     let secs = ms / 1000;

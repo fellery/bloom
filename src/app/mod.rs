@@ -147,7 +147,7 @@ pub enum Message {
     CopyColor,
     CopyPixelPosition,
     CopyImage,
-    CopyImageDone(Result<(), String>),
+    Copied(Result<String, String>),
     CopyPath,
     OpenFileLocation,
     ToggleBottomBar,
@@ -434,13 +434,15 @@ impl App {
             }
             Message::PanEnded => self.program.set_panning(false),
             Message::CopyColor => {
-                if let Some([r, g, b, _]) = self.picked_color {
-                    return tasks::copy_text(format!("#{r:02X}{g:02X}{b:02X}"));
+                if let Some(rgba) = self.picked_color {
+                    let hex = crate::ui::hex_color(rgba);
+                    return tasks::copy_text(hex.clone(), hex);
                 }
             }
             Message::CopyPixelPosition => {
                 if let Some((x, y)) = self.picked_pixel {
-                    return tasks::copy_text(format!("{x}, {y}"));
+                    let pos = format!("{x}, {y}");
+                    return tasks::copy_text(pos.clone(), pos);
                 }
             }
             Message::CopyImage => {
@@ -448,17 +450,19 @@ impl App {
                     return tasks::copy_image(data);
                 }
             }
-            Message::CopyImageDone(result) => {
-                if let Err(e) = result {
-                    self.notifications
-                        .push(NotificationEntry::new(Notification::error(format!(
-                            "Copy failed: {e}"
-                        ))));
-                }
+            Message::Copied(result) => {
+                self.notifications
+                    .push(NotificationEntry::new(match result {
+                        Ok(what) => Notification::info(format!("Copied {what}")),
+                        Err(e) => Notification::error(format!("Copy failed: {e}")),
+                    }));
             }
             Message::CopyPath => {
                 if let Some(path) = self.gallery.current() {
-                    return tasks::copy_text(path.to_string_lossy().into_owned());
+                    return tasks::copy_text(
+                        path.to_string_lossy().into_owned(),
+                        "file path".to_string(),
+                    );
                 }
             }
             Message::OpenFileLocation => {
@@ -977,6 +981,35 @@ mod tests {
     fn open(app: &mut App, path: PathBuf, media: MediaData) {
         let _ = app.update(Message::MediaSelected(path));
         let _ = app.update(Message::MediaLoaded(app.load_generation, media));
+    }
+
+    #[test]
+    fn every_copy_says_what_it_copied_or_why_it_failed() {
+        use crate::components::notifications::NotificationKind;
+        let mut app = app();
+        let last = |app: &App| {
+            let n = &app.notifications.last().expect("a toast").notification;
+            (n.kind.clone(), n.message.clone())
+        };
+
+        let _ = app.update(Message::Copied(Ok(crate::ui::hex_color([
+            161, 178, 195, 128,
+        ]))));
+        assert_eq!(
+            last(&app),
+            (NotificationKind::Info, "Copied #A1B2C380".to_string()),
+            "a translucent color lost the alpha the info panel shows"
+        );
+
+        let _ = app.update(Message::Copied(Err("clipboard busy".into())));
+        assert_eq!(
+            last(&app),
+            (
+                NotificationKind::Error,
+                "Copy failed: clipboard busy".to_string()
+            )
+        );
+        assert_eq!(crate::ui::hex_color([1, 2, 3, 255]), "#010203");
     }
 
     #[test]

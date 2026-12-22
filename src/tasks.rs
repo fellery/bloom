@@ -136,7 +136,7 @@ pub fn copy_image(data: ExportData) -> iced::Task<Message> {
         })
         .await
         .unwrap_or_else(|_| Err("render thread panicked".to_string()));
-        Message::CopyImageDone(result)
+        Message::Copied(result.map(|()| "image".to_string()))
     })
 }
 
@@ -162,11 +162,8 @@ pub fn compute_histogram(
     })
 }
 
-pub fn copy_text(text: String) -> iced::Task<Message> {
-    iced::Task::future(async move {
-        clipboard::write_text(&text);
-        Message::Noop
-    })
+pub fn copy_text(text: String, what: String) -> iced::Task<Message> {
+    iced::Task::future(async move { Message::Copied(clipboard::write_text(&text).map(|()| what)) })
 }
 
 pub fn open_url(url: &'static str) -> iced::Task<Message> {

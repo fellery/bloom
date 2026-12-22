@@ -465,16 +465,7 @@ pub fn view<'a>(
             );
         }
         cursor_rows.push(color_row(rgba, muted));
-        let [r, g, b, a] = rgba;
-        cursor_rows.push(row_item(
-            "Hex",
-            if a == 255 {
-                format!("#{:02X}{:02X}{:02X}", r, g, b)
-            } else {
-                format!("#{:02X}{:02X}{:02X}{:02X}", r, g, b, a)
-            },
-            muted,
-        ));
+        cursor_rows.push(row_item("Hex", crate::ui::hex_color(rgba), muted));
         cursor_rows.push(row_item("Pixel", format!("({}, {})", px, py), muted));
         cursor_rows.push(row_item("UV", format!("({:.3}, {:.3})", uv.x, uv.y), muted));
     }

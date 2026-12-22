@@ -46,10 +46,10 @@ fn path_from_text(text: &str) -> Option<PathBuf> {
     SUPPORTED.contains(&ext.as_str()).then_some(path)
 }
 
-pub fn write_text(text: &str) {
-    if let Ok(mut ctx) = arboard::Clipboard::new() {
-        let _ = ctx.set_text(text);
-    }
+pub fn write_text(text: &str) -> Result<(), String> {
+    arboard::Clipboard::new()
+        .and_then(|mut ctx| ctx.set_text(text))
+        .map_err(|e| e.to_string())
 }
 
 pub fn write_image(width: u32, height: u32, rgba: Vec<u8>) -> Result<(), String> {
