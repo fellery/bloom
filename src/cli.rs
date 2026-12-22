@@ -32,13 +32,14 @@ fn attach_console() {
 #[cfg(not(windows))]
 fn attach_console() {}
 
-pub fn parse() -> Cli {
-    let args: Vec<String> = std::env::args().collect();
-    if args
-        .iter()
+fn prints_and_exits(args: impl IntoIterator<Item = std::ffi::OsString>) -> bool {
+    args.into_iter()
         .skip(1)
-        .any(|a| matches!(a.as_str(), "-h" | "--help" | "-V" | "--version"))
-    {
+        .any(|a| matches!(a.to_str(), Some("-h" | "--help" | "-V" | "--version")))
+}
+
+pub fn parse() -> Cli {
+    if prints_and_exits(std::env::args_os()) {
         attach_console();
     }
     Cli::parse()
@@ -78,6 +79,27 @@ mod tests {
     fn an_unknown_flag_is_rejected_rather_than_opened() {
         let err = parse(&["--verson"]).expect_err("unknown flag should not parse");
         assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument);
+    }
+
+    fn non_unicode() -> std::ffi::OsString {
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStringExt;
+            std::ffi::OsString::from_wide(&[0x61, 0xD800, 0x2E, 0x6A, 0x70, 0x67])
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            std::ffi::OsString::from_vec(b"a\xff.jpg".to_vec())
+        }
+    }
+
+    #[test]
+    fn a_non_unicode_file_name_is_opened_rather_than_panicking() {
+        let args = [std::ffi::OsString::from("bloom"), non_unicode()];
+        assert!(!prints_and_exits(args.clone()));
+        let cli = Cli::try_parse_from(args).unwrap();
+        assert_eq!(cli.media, Some(PathBuf::from(non_unicode())));
     }
 
     #[test]
