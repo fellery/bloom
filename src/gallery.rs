@@ -1,7 +1,9 @@
 //! The list of media files next to the open one, for stepping through a folder.
 //!
 //! The folder is read once when a file opens and not watched afterward, so a
-//! file added later does not appear until the next open. Entries are sorted the
+//! file added later does not appear until the next open. A file Bloom moves to
+//! the Recycle Bin is dropped from the list, and the one after it takes its
+//! place, or the one before when it was last. Entries are sorted the
 //! way a file manager lists them: case-insensitively, with runs of digits
 //! compared as numbers, so img2 comes before img10 and a.jpg before B.jpg.
 //! Names equal under that order fall back to plain comparison, which keeps the
@@ -281,6 +283,23 @@ impl Gallery {
         self.current()
     }
 
+    /// Drops a file that is gone from disk. When it was the one on show, the
+    /// file that took its place is returned: the next one, or the previous one
+    /// if it was last.
+    pub fn remove(&mut self, path: &Path) -> Option<&PathBuf> {
+        let was_current = self.current().is_some_and(|p| p == path);
+        let pos = self.paths.iter().position(|p| p == path)?;
+        self.paths.remove(pos);
+        if pos < self.index || self.index >= self.paths.len() {
+            self.index = self.index.saturating_sub(1);
+        }
+        if !was_current {
+            return None;
+        }
+        self.refresh_file_size();
+        self.current()
+    }
+
     pub fn file_size(&self) -> Option<u64> {
         self.file_size
     }
@@ -478,6 +497,33 @@ mod tests {
             gallery.set(dir.join("b.unknown")),
             Some(&dir.join("b.unknown"))
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn removing_a_file_shows_the_next_one_or_the_previous_at_the_end() {
+        let dir = fixture("remove");
+        for f in ["a.jpg", "b.jpg", "c.jpg", "d.jpg"] {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+        let mut g = Gallery::new(&dir.join("b.jpg"));
+        assert_eq!(g.remove(&dir.join("b.jpg")), Some(&dir.join("c.jpg")));
+        assert_eq!(g.remove(&dir.join("a.jpg")), None, "a was not on show");
+        assert_eq!(g.current(), Some(&dir.join("c.jpg")));
+        assert_eq!(g.remove(&dir.join("d.jpg")), None);
+        assert_eq!(g.current(), Some(&dir.join("c.jpg")));
+
+        let mut g = Gallery::new(&dir.join("d.jpg"));
+        assert_eq!(g.remove(&dir.join("d.jpg")), Some(&dir.join("c.jpg")));
+        assert_eq!(g.remove(&dir.join("c.jpg")), Some(&dir.join("b.jpg")));
+        assert_eq!(names(&g), vec!["a.jpg", "b.jpg"]);
+
+        let mut g = Gallery::new(&dir.join("a.jpg"));
+        for f in ["a.jpg", "b.jpg", "c.jpg"] {
+            assert!(g.remove(&dir.join(f)).is_some());
+        }
+        assert_eq!(g.remove(&dir.join("d.jpg")), None);
+        assert_eq!(g.current(), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -14,6 +14,17 @@ mod transport;
 pub use edit::{EditMsg, EditState, Tool};
 pub use transport::{TransportMsg, TransportState};
 
+pub const TRASH: &str = if cfg!(windows) {
+    "Recycle Bin"
+} else {
+    "Trash"
+};
+pub const MOVE_TO_TRASH: &str = if cfg!(windows) {
+    "Move to Recycle Bin"
+} else {
+    "Move to Trash"
+};
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -160,6 +171,12 @@ pub enum Message {
     Copied(Result<String, String>),
     CopyPath,
     OpenFileLocation,
+    MoveToTrash,
+    Trashed {
+        path: PathBuf,
+        reload: bool,
+        result: Result<(), String>,
+    },
     ToggleBottomBar,
     RotateCw,
     RotateCcw,
@@ -518,6 +535,50 @@ impl App {
                     return tasks::open_file_location(path.clone());
                 }
             }
+            Message::MoveToTrash => {
+                if let Some(path) = self.gallery.current().cloned()
+                    && self.loading.is_none()
+                {
+                    let reload = self.transport.has_video();
+                    self.transport.clear_video();
+                    return tasks::move_to_trash(path, reload);
+                }
+            }
+            Message::Trashed {
+                path,
+                reload,
+                result: Err(e),
+            } => {
+                let name = Gallery::filename(&path);
+                let toast = Task::done(Message::Notify(Notification::error(format!(
+                    "Could not move {name} to the {TRASH}: {e}"
+                ))));
+                if reload && self.gallery.current() == Some(&path) {
+                    return toast.chain(Task::done(Message::MediaSelected(path)));
+                }
+                return toast;
+            }
+            Message::Trashed {
+                path,
+                result: Ok(()),
+                ..
+            } => {
+                let toast = Task::done(Message::Notify(Notification::info(format!(
+                    "Moved {} to the {TRASH}",
+                    Gallery::filename(&path)
+                ))));
+                let was_current = self.gallery.current() == Some(&path);
+                return match self.gallery.remove(&path) {
+                    Some(next) => toast.chain(Task::done(Message::MediaSelected(next.clone()))),
+                    None => {
+                        if was_current {
+                            self.gallery = Gallery::default();
+                            self.clear_media();
+                        }
+                        toast
+                    }
+                };
+            }
             Message::Exit => {
                 self.config.save();
                 self.config_dirty = false;
@@ -792,6 +853,7 @@ impl App {
             Some(Action::UiScaleReset) => Task::done(Message::UiScaleReset),
             Some(Action::RotateCw) => Task::done(Message::RotateCw),
             Some(Action::RotateCcw) => Task::done(Message::RotateCcw),
+            Some(Action::MoveToTrash) => Task::done(Message::MoveToTrash),
             Some(Action::FlipHorizontal) => Task::done(Message::FlipHorizontal),
             Some(Action::FlipVertical) => Task::done(Message::FlipVertical),
             Some(Action::ToolSelect) => Task::done(EditMsg::SelectTool(Tool::Select).into()),
@@ -1261,6 +1323,56 @@ mod tests {
         );
         assert!(down(Code::Minus, ctrl));
         assert!(!up(Code::Equal, keyboard::Modifiers::ALT));
+    }
+
+    #[test]
+    fn a_file_moved_to_the_trash_gives_way_to_the_next_one() {
+        let dir = folder("trash", &["a.png", "b.png"]);
+        let mut app = app();
+        open(&mut app, dir.join("a.png"), image(4, 4));
+        let trashed = |app: &mut App, name: &str, result: Result<(), String>| {
+            messages(app.update(Message::Trashed {
+                path: dir.join(name),
+                reload: true,
+                result,
+            }))
+        };
+
+        let msgs = trashed(&mut app, "a.png", Err("in use".into()));
+        assert!(
+            matches!(&msgs[..], [Message::Notify(_), Message::MediaSelected(p)] if *p == dir.join("a.png")),
+            "a failed move should say so and put the released video back: {msgs:?}"
+        );
+        assert_eq!(app.gallery.len(), 2);
+
+        let msgs = trashed(&mut app, "a.png", Ok(()));
+        assert!(
+            matches!(&msgs[..], [Message::Notify(_), Message::MediaSelected(p)] if *p == dir.join("b.png")),
+            "{msgs:?}"
+        );
+        let _ = app.update(Message::MediaLoaded(app.load_generation, image(4, 4)));
+        let _ = app.update(msgs[1].clone());
+        let _ = app.update(Message::MediaLoaded(app.load_generation, image(4, 4)));
+        assert_eq!(app.gallery.current(), Some(&dir.join("b.png")));
+
+        let msgs = trashed(&mut app, "b.png", Ok(()));
+        assert!(matches!(&msgs[..], [Message::Notify(_)]), "{msgs:?}");
+        assert!(app.gallery.current().is_none());
+        assert!(
+            app.program.image_size().is_none(),
+            "the last file in the folder stayed on screen after it was deleted"
+        );
+
+        let delete = messages(app.handle_key(
+            Physical::Code(keyboard::key::Code::Delete),
+            keyboard::Modifiers::empty(),
+        ));
+        assert!(matches!(&delete[..], [Message::MoveToTrash]), "{delete:?}");
+        assert!(
+            messages(app.update(Message::MoveToTrash)).is_empty(),
+            "with nothing on show, Delete must not touch the disk"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

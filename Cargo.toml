@@ -98,6 +98,7 @@ fdsm = "0.8.0"
 fdsm-ttf-parser = "0.2.0"
 ttf-parser = "0.25"
 nalgebra = "0.34"
+trash = "5"
 
 [features]
 heif = ["dep:libheif-rs"]

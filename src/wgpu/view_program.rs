@@ -1472,6 +1472,7 @@ impl ViewProgram {
     pub fn clear_media(&mut self) {
         self.release_image_pixels();
         self.image = None;
+        self.image_size = Vec2::ZERO;
         self.animation = None;
         self.cursor_image_pos = None;
         self.panning = false;

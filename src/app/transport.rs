@@ -65,6 +65,17 @@ impl TransportState {
         }
     }
 
+    pub fn has_video(&self) -> bool {
+        #[cfg(feature = "av")]
+        {
+            self.video.is_some()
+        }
+        #[cfg(not(feature = "av"))]
+        {
+            false
+        }
+    }
+
     pub fn clear_video(&mut self) {
         #[cfg(feature = "av")]
         {

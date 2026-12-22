@@ -186,9 +186,10 @@ pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
         "Show Bottom Bar"
     };
     let has_media = image_size.is_some();
+    let has_file = has_media && ctx.path.is_some();
     let menu = styled_menu(
         column![
-            menu_item_enabled("Open File Location", Message::OpenFileLocation, has_media),
+            menu_item_enabled("Open File Location", Message::OpenFileLocation, has_file),
             menu_separator(),
             menu_item_enabled("Copy Color", Message::CopyColor, ctx.on_image),
             menu_item_enabled(
@@ -197,9 +198,10 @@ pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
                 ctx.on_image
             ),
             menu_item_enabled("Copy Image", Message::CopyImage, has_media),
-            menu_item_enabled("Copy File Path", Message::CopyPath, has_media),
+            menu_item_enabled("Copy File Path", Message::CopyPath, has_file),
             menu_separator(),
             menu_item_enabled("Export", Message::ExportImage, has_media),
+            menu_item_enabled(crate::app::MOVE_TO_TRASH, Message::MoveToTrash, has_file),
             menu_separator(),
             menu_item(bottom_bar_label, Message::ToggleBottomBar),
         ],

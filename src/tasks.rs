@@ -38,6 +38,22 @@ pub fn load_media(path: PathBuf, generation: u64) -> iced::Task<Message> {
     })
 }
 
+pub fn move_to_trash(path: PathBuf, reload: bool) -> iced::Task<Message> {
+    iced::Task::future(async move {
+        let target = path.clone();
+        let result = match tokio::task::spawn_blocking(move || trash::delete(&target)).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(_) => Err("the delete thread panicked".to_string()),
+        };
+        Message::Trashed {
+            path,
+            reload,
+            result,
+        }
+    })
+}
+
 pub fn load_from_clipboard() -> iced::Task<Message> {
     iced::Task::future(async move {
         match tokio::task::spawn_blocking(clipboard::read).await {
