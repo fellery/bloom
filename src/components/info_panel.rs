@@ -311,7 +311,7 @@ pub fn view<'a>(
     }
     image_rows.push(row_item(
         "Scale",
-        format!("{:.0}%", program.scale() * 100.0),
+        format!("{:.0}%", program.zoom() * 100.0),
         muted,
     ));
     #[cfg(feature = "av")]

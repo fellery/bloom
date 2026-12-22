@@ -153,6 +153,8 @@ pub struct ViewProgram {
     offset: Vec2,
     image_size: Vec2,
     scale: Scale,
+    pixel_ratio: f32,
+    fit_enlarges: bool,
     fit_active: bool,
     bounds: Rectangle,
     image: Option<Arc<ImageData>>,
@@ -205,6 +207,8 @@ impl Default for ViewProgram {
             offset: Vec2::ZERO,
             image_size: Vec2::ZERO,
             scale: Scale::default(),
+            pixel_ratio: 1.0,
+            fit_enlarges: false,
             fit_active: true,
             bounds: Rectangle::default(),
             image: None,
@@ -285,8 +289,36 @@ impl ViewProgram {
         if self.image_size == Vec2::ZERO {
             return;
         }
-        self.scale.custom(self.fit_scale());
+        let mut zoom = self.fit_scale() * self.pixel_ratio;
+        if !self.fit_enlarges {
+            zoom = zoom.min(1.0);
+        }
+        self.scale.custom(zoom);
         self.offset = Vec2::ZERO;
+    }
+
+    fn view_scale(&self) -> f32 {
+        self.scale.value() / self.pixel_ratio
+    }
+
+    pub fn set_pixel_ratio(&mut self, ratio: f32) {
+        if !ratio.is_finite() || ratio <= 0.0 || (ratio - self.pixel_ratio).abs() < 1e-6 {
+            return;
+        }
+        let logical = self.view_scale();
+        self.pixel_ratio = ratio;
+        if self.fit_active {
+            self.fit();
+        } else {
+            self.scale.custom(logical * ratio);
+        }
+    }
+
+    pub fn set_fit_enlarges(&mut self, enlarges: bool) {
+        self.fit_enlarges = enlarges;
+        if self.fit_active {
+            self.fit();
+        }
     }
 
     fn fit_scale(&self) -> f32 {
@@ -316,7 +348,7 @@ impl ViewProgram {
 
     pub fn pan(&mut self, delta: Vec2) {
         self.fit_active = false;
-        self.offset += 2.0 * delta / self.scale.value();
+        self.offset += 2.0 * delta / self.view_scale();
         self.clamp_offset();
     }
 
@@ -348,7 +380,7 @@ impl ViewProgram {
             (cursor.x / viewport.x) * 2.0 - 1.0,
             1.0 - (cursor.y / viewport.y) * 2.0,
         );
-        let factor = (1.0 / self.scale.value()) - (1.0 / prev);
+        let factor = self.pixel_ratio * ((1.0 / self.scale.value()) - (1.0 / prev));
         self.offset += viewport * ndc * factor;
     }
 
@@ -363,7 +395,7 @@ impl ViewProgram {
     }
 
     fn build_transform(&self, viewport: Vec2) -> Mat4 {
-        let s = self.scale.value();
+        let s = self.view_scale();
         let aspect = self.aspect(viewport);
         let pan_ndc = self.offset / viewport;
         let angle = -(self.rotation as f32) * std::f32::consts::FRAC_PI_2;
@@ -515,6 +547,10 @@ impl ViewProgram {
     }
 
     pub fn scale(&self) -> f32 {
+        self.view_scale()
+    }
+
+    pub fn zoom(&self) -> f32 {
         self.scale.value()
     }
 
@@ -1331,7 +1367,7 @@ impl Program<Message> for ViewProgram {
 
     fn draw(&self, _state: &Self::State, _cursor: Cursor, bounds: Rectangle) -> Self::Primitive {
         let viewport = vec2(bounds.width, bounds.height);
-        let s = self.scale.value();
+        let s = self.view_scale();
         let pan_ndc = self.offset / viewport;
 
         ViewPrimitive {
@@ -2820,6 +2856,7 @@ mod document_size_tests {
 
         for pct in [1.0f32, 10.0, 50.0, 100.0, 200.0, 400.0] {
             let mut p = ViewProgram::default();
+            p.set_fit_enlarges(true);
             p.set_image(ImageData::new(Vec::new(), SRC, SRC));
             p.modifiers_mut().push(resize_pct(pct));
             p.set_bounds(bounds);
@@ -2937,6 +2974,56 @@ mod document_size_tests {
         m.enabled = false;
         let p = program(vec![m], 800, 600);
         assert_eq!(p.effective_display_size(), vec2(800.0, 600.0));
+    }
+
+    fn bounds(w: f32, h: f32) -> Rectangle {
+        Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: w,
+            height: h,
+        }
+    }
+
+    #[test]
+    fn full_size_shows_one_image_pixel_per_screen_pixel() {
+        let mut p = program(vec![], 800, 600);
+        p.set_bounds(bounds(400.0, 300.0));
+        p.set_pixel_ratio(2.0);
+        p.set_scale(1.0, p.viewport_center());
+        assert!((p.zoom() - 1.0).abs() < 1e-6);
+        assert!(
+            (p.scale() - 0.5).abs() < 1e-6,
+            "at 100% on a 2x display an image pixel must span half a logical pixel, got {}",
+            p.scale()
+        );
+    }
+
+    #[test]
+    fn fit_does_not_enlarge_a_small_image_unless_asked() {
+        let mut p = program(vec![], 200, 100);
+        p.set_bounds(bounds(800.0, 600.0));
+        p.set_pixel_ratio(1.5);
+        p.fit();
+        assert!(
+            (p.zoom() - 1.0).abs() < 1e-6,
+            "fit enlarged a small image to {}",
+            p.zoom()
+        );
+        p.set_fit_enlarges(true);
+        assert!((p.zoom() - 6.0).abs() < 1e-4, "got {}", p.zoom());
+        assert!((p.scale() - 4.0).abs() < 1e-4, "got {}", p.scale());
+    }
+
+    #[test]
+    fn a_new_pixel_ratio_keeps_the_image_size_on_screen() {
+        let mut p = program(vec![], 800, 600);
+        p.set_bounds(bounds(400.0, 300.0));
+        p.set_scale(2.0, p.viewport_center());
+        let before = p.scale();
+        p.set_pixel_ratio(1.25);
+        assert!((p.scale() - before).abs() < 1e-6);
+        assert!((p.zoom() - 2.5).abs() < 1e-6);
     }
 
     #[test]

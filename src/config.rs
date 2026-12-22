@@ -89,6 +89,7 @@ pub struct Config {
     pub last_media: Option<PathBuf>,
     pub mipmap_zoom_out: bool,
     pub smooth_zoom_in: bool,
+    pub fit_enlarges: bool,
     pub keymap: Keymap,
     pub info_collapsed: HashSet<String>,
     pub ui_scale: f32,
@@ -117,6 +118,7 @@ impl Default for Config {
             last_media: None,
             mipmap_zoom_out: true,
             smooth_zoom_in: false,
+            fit_enlarges: false,
             keymap: Keymap::default(),
             info_collapsed: HashSet::new(),
             ui_scale: UI_SCALE_DEFAULT,
@@ -162,6 +164,8 @@ struct ConfigFile {
     mipmap_zoom_out: bool,
     #[serde(default)]
     smooth_zoom_in: bool,
+    #[serde(default)]
+    fit_enlarges: bool,
     #[serde(default)]
     keybinds: KeymapFile,
     #[serde(default)]
@@ -217,6 +221,7 @@ impl From<&Config> for ConfigFile {
             last_media: c.last_media.clone(),
             mipmap_zoom_out: c.mipmap_zoom_out,
             smooth_zoom_in: c.smooth_zoom_in,
+            fit_enlarges: c.fit_enlarges,
             keybinds: KeymapFile::from(&c.keymap),
             info_collapsed,
             ui_scale: c.ui_scale,
@@ -252,6 +257,7 @@ impl From<ConfigFile> for Config {
             last_media: f.last_media,
             mipmap_zoom_out: f.mipmap_zoom_out,
             smooth_zoom_in: f.smooth_zoom_in,
+            fit_enlarges: f.fit_enlarges,
             keymap: Keymap::from(f.keybinds),
             info_collapsed: f.info_collapsed.into_iter().collect(),
             ui_scale,
@@ -311,6 +317,7 @@ impl Config {
         self.remember_last = from.remember_last;
         self.mipmap_zoom_out = from.mipmap_zoom_out;
         self.smooth_zoom_in = from.smooth_zoom_in;
+        self.fit_enlarges = from.fit_enlarges;
         self.show_pixel_grid = from.show_pixel_grid;
         self.pixel_preview_size = from.pixel_preview_size;
         self.keymap = from.keymap.clone();

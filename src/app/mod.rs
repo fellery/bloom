@@ -67,6 +67,7 @@ pub struct App {
     edit: EditState,
     histogram: Option<HistogramResult>,
     histogram_inflight: Option<(ImageId, u64)>,
+    os_scale: f32,
 }
 
 impl App {
@@ -79,6 +80,8 @@ impl App {
         program.show_pixel_grid = config.show_pixel_grid;
         program.mipmap_zoom_out = config.mipmap_zoom_out;
         program.smooth_zoom_in = config.smooth_zoom_in;
+        program.set_fit_enlarges(config.fit_enlarges);
+        program.set_pixel_ratio(config.ui_scale);
         program.loop_animations = config.loop_animations;
         styles::set_radius(config.rounded);
         let transport = TransportState::from_config(&config);
@@ -104,6 +107,7 @@ impl App {
             edit: EditState::default(),
             histogram: None,
             histogram_inflight: None,
+            os_scale: 1.0,
         }
     }
 }
@@ -140,6 +144,7 @@ pub enum Message {
     ClipboardLoaded(MediaData),
     CursorMoved(Vec2),
     CursorWindow(Vec2),
+    OsScale(f32),
     OpenContextMenu(Vec2),
     CloseContextMenu,
     PanStarted,
@@ -205,12 +210,19 @@ impl App {
             app.gallery = Gallery::new(&p);
             app.loading = Some(Gallery::filename(&p));
             app.load_generation = 1;
-            return (app, tasks::load_media(p, 1));
+            return (app, Task::batch([os_scale(), tasks::load_media(p, 1)]));
         }
-        (app, Task::none())
+        (app, os_scale())
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.dispatch(message);
+        self.program
+            .set_pixel_ratio(self.os_scale * self.config.ui_scale);
+        task
+    }
+
+    fn dispatch(&mut self, message: Message) -> Task<Message> {
         self.focus_scale = false;
 
         match message {
@@ -378,6 +390,7 @@ impl App {
                         self.config_dirty = false;
                         self.program.mipmap_zoom_out = self.config.mipmap_zoom_out;
                         self.program.smooth_zoom_in = self.config.smooth_zoom_in;
+                        self.program.set_fit_enlarges(self.config.fit_enlarges);
                         self.program
                             .set_loop_animations(self.config.loop_animations);
                         if self.program.show_checkerboard {
@@ -417,6 +430,7 @@ impl App {
                 }
             }
             Message::CursorWindow(pos) => self.cursor_window = pos,
+            Message::OsScale(scale) => self.os_scale = scale,
             Message::OpenContextMenu(pos) => {
                 self.picked_color = self.program.color_at_window(self.cursor_window);
                 self.program.set_cursor_from_window(self.cursor_window);
@@ -674,6 +688,7 @@ impl App {
             Event::Window(window::Event::FileDropped(path)) => {
                 Task::done(Message::MediaSelected(path))
             }
+            Event::Window(window::Event::Rescaled(scale)) => Task::done(Message::OsScale(scale)),
             Event::Keyboard(keyboard::Event::KeyPressed {
                 physical_key,
                 modifiers,
@@ -868,7 +883,7 @@ impl App {
         if self.config.show_bottom_bar {
             col = col.push(bottom_bar::view(
                 self.mode,
-                self.program.scale(),
+                self.program.zoom(),
                 self.program.rotation(),
                 self.focus_scale,
                 self.config.show_info,
@@ -938,6 +953,12 @@ impl App {
 
         Subscription::batch(subs)
     }
+}
+
+fn os_scale() -> Task<Message> {
+    window::oldest()
+        .and_then(window::scale_factor)
+        .map(Message::OsScale)
 }
 
 fn checker_uniforms_from_theme(theme: &Theme) -> CheckerboardUniforms {
@@ -1066,6 +1087,20 @@ mod tests {
     }
 
     #[test]
+    fn full_size_counts_the_display_scale_and_the_ui_scale() {
+        let mut app = app();
+        let _ = app.update(Message::OsScale(1.5));
+        let _ = app.update(Message::UiScaleUp);
+        let ratio = 1.5 * app.config.ui_scale;
+        let _ = app.update(Message::Scale(1.0));
+        assert!(
+            (app.program.scale() - 1.0 / ratio).abs() < 1e-5,
+            "100% at a {ratio}x pixel ratio drew image pixels {} logical pixels wide",
+            app.program.scale()
+        );
+    }
+
+    #[test]
     fn right_click_offers_the_pixel_under_the_cursor_only_over_the_image() {
         let dir = folder("pixel", &["a.png"]);
         let mut app = app();
@@ -1076,7 +1111,7 @@ mod tests {
             width: 1000.0,
             height: 1000.0,
         });
-        app.program.fit();
+        app.program.set_fit_enlarges(true);
 
         let right_click = |app: &mut App, x: f32, y: f32| {
             let _ = app.update(Message::CursorWindow(Vec2::new(x, y)));

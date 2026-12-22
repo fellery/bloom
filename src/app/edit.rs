@@ -402,6 +402,7 @@ mod fit_on_resize_tests {
 
     fn program_with_resize() -> ViewProgram {
         let mut p = ViewProgram::default();
+        p.set_fit_enlarges(true);
         p.set_image(ImageData::new(
             vec![255u8; (SRC_W * SRC_H * 4) as usize],
             SRC_W,
@@ -429,6 +430,7 @@ mod fit_on_resize_tests {
     fn a_huge_image_refits_across_the_whole_slider_range() {
         const HUGE: u32 = 30000;
         let mut p = ViewProgram::default();
+        p.set_fit_enlarges(true);
         p.set_image(ImageData::new(Vec::new(), HUGE, HUGE));
         p.set_bounds(Rectangle {
             x: 0.0,
@@ -803,6 +805,7 @@ mod fit_on_resize_tests {
 
     fn program_with_crop() -> ViewProgram {
         let mut p = ViewProgram::default();
+        p.set_fit_enlarges(true);
         p.set_image(ImageData::new(
             vec![255u8; (SRC_W * SRC_H * 4) as usize],
             SRC_W,
