@@ -171,7 +171,7 @@ impl ScratchTarget {
     }
 }
 
-use crate::modifiers::plan::{ImageSpec, PlanItem, chain_doc_offset, infer_specs, plan_modifiers};
+use crate::modifiers::plan::{ImageSpec, PlanItem, chain_kept_origin, infer_specs, plan_modifiers};
 
 const TILE_BUDGET: usize = 2;
 

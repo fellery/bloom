@@ -143,7 +143,7 @@ fn pr_with_roi(
 /// it alone, since resizing changes the document's size without changing which
 /// source pixels it stands for. to_doc divides by this, so folding a crop's
 /// extent into the resize ratio squeezes the texture.
-fn chain_kept_extent(
+pub(super) fn chain_kept_extent(
     specs: &[crate::modifiers::plan::StageSpec],
     plan: &[PlanItem],
     src: (u32, u32),
@@ -353,7 +353,7 @@ impl ModifierPipeline {
         // describe the chain, not what happened to be on screen, and the
         // all-tiles-culled return below would otherwise leave them stale.
         self.doc_size = (doc_spec.w, doc_spec.h);
-        self.doc_offset = chain_doc_offset(&specs, plan);
+        self.doc_offset = chain_kept_origin(&specs, plan);
         self.doc_kept = chain_kept_extent(&specs, plan, (source.full_width, source.full_height));
 
         let n_tiles = source.tiles.len();
@@ -678,6 +678,7 @@ impl ModifierPipeline {
             let mut mb_pool_used = 0usize;
             let mut text_pool_used = 0usize;
             let mut drawing_pool_used = 0usize;
+            let mut resample_pool_used = 0usize;
             let mut slab_slot = 0usize;
 
             let mut prev = self.gather_render(
@@ -698,9 +699,18 @@ impl ModifierPipeline {
                     PlanItem::Fused(seg) => {
                         let (w, h) = rect_dims(out_r, scale);
                         let stage = self.pooled_stage(device, &mut slab_slot, w, h, out_r);
+                        let dims = specs[k].output;
+                        let stage_info = TileInfo {
+                            tile_x: 0,
+                            tile_y: 0,
+                            tile_w: dims.w,
+                            tile_h: dims.h,
+                            full_w: dims.w,
+                            full_h: dims.h,
+                        };
                         let uniforms = build_segment_uniforms(
                             seg,
-                            &full_tile_info(source),
+                            &stage_info,
                             uv_of(out_r, full_w, full_h),
                             uv_of(prev.rect, full_w, full_h),
                         );
@@ -1004,12 +1014,12 @@ impl ModifierPipeline {
                         let mid_r = [out_r[0], prev.rect[1], out_r[2], prev.rect[3]];
                         let (mw, mh) = rect_dims(mid_r, scale);
                         let mid = self.pooled_stage(device, &mut slab_slot, mw, mh, mid_r);
-                        while self.resample_uniforms.len() < (pool_used + 1) * 2 {
+                        while self.resample_uniforms.len() < (resample_pool_used + 1) * 2 {
                             self.resample_uniforms
                                 .push(self.resample.uniform_buffer(device));
                         }
                         let (ub_h, ub_v) = {
-                            let base = pool_used * 2;
+                            let base = resample_pool_used * 2;
                             (base, base + 1)
                         };
                         self.resample.record(
@@ -1050,7 +1060,7 @@ impl ModifierPipeline {
                                 tex_len: mh,
                             },
                         );
-                        pool_used += 1;
+                        resample_pool_used += 1;
                         prev = outs;
                     }
                     PlanItem::Step(_, m) => {

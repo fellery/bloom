@@ -1335,6 +1335,55 @@ fn golden_resize_mid_chain_multi_tile() {
     run_resize_golden("resize/mid-chain-2x2", &chain, Some(FORCED_TILE_DIM), 4);
 }
 
+#[test]
+fn golden_a_pointwise_stage_after_a_resize() {
+    use crate::modifiers::kinds::Exposure;
+    let exposure = Modifier::new(ModifierKind::Exposure(Exposure { exposure: 0.5 }));
+    for (label, resize) in [
+        ("pointwise/after-half", resize_half()),
+        ("pointwise/after-double", resize_double()),
+    ] {
+        run_resize_golden(label, &[resize, exposure.clone()], None, 4);
+    }
+}
+
+fn grain() -> Modifier {
+    use crate::modifiers::kinds::Grain;
+    Modifier::new(ModifierKind::Grain(Grain {
+        amount: 0.35,
+        size: 2.0,
+        seed: 7.0,
+        color: 0.5,
+        response: 0.5,
+    }))
+}
+
+fn halftone() -> Modifier {
+    use crate::modifiers::kinds::Halftone;
+    Modifier::new(ModifierKind::Halftone(Halftone {
+        size: 6.0,
+        angle: 30.0,
+    }))
+}
+
+#[test]
+fn golden_grain_after_a_resize_keeps_its_cell_size() {
+    for (label, resize) in [
+        ("grain/after-half", resize_half()),
+        ("grain/after-double", resize_double()),
+    ] {
+        run_resize_golden(label, &[resize, grain()], None, 4);
+    }
+}
+
+#[test]
+fn golden_halftone_after_a_crop_keeps_its_period() {
+    let mut chain = crop_chain();
+    chain.push(halftone());
+    run_resize_golden("halftone/after-crop", &chain, None, 4);
+    run_resize_golden("halftone/after-crop-2x2", &chain, Some(FORCED_TILE_DIM), 4);
+}
+
 fn resize_double() -> Modifier {
     use crate::modifiers::kinds::{Resize, ResizeFilter, ResizeMode};
     Modifier::new(ModifierKind::Resize(Resize {

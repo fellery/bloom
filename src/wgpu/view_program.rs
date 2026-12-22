@@ -246,13 +246,18 @@ impl ViewProgram {
     }
 
     fn reset_crop_to_image(&mut self) {
-        let size = self.image_size;
-        for m in self.modifiers_mut() {
-            if let Some(crop) = m.kind.as_crop_mut() {
+        for i in 0..self.modifiers.len() {
+            if self.modifiers[i].kind.as_crop().is_none() {
+                continue;
+            }
+            let Some((w, h)) = self.stage_input_size(i) else {
+                continue;
+            };
+            if let Some(crop) = self.modifiers_mut()[i].kind.as_crop_mut() {
                 crop.x = 0.0;
                 crop.y = 0.0;
-                crop.width = size.x;
-                crop.height = size.y;
+                crop.width = w as f32;
+                crop.height = h as f32;
             }
         }
     }
@@ -550,6 +555,12 @@ impl ViewProgram {
             .map(|(w, h)| (w as f32, h as f32))
     }
 
+    pub fn crop_overlay_rect(&self, crop_idx: usize) -> Option<(f32, f32, f32, f32)> {
+        let crop = self.modifiers.get(crop_idx)?.kind.as_crop()?;
+        let (w, h) = self.stage_input_size(crop_idx)?;
+        Some(crop.rect_in(ImageSpec::new(w, h)))
+    }
+
     pub fn active_trim(&self, duration: Duration) -> Option<(Duration, Duration)> {
         let trim = self
             .modifiers
@@ -719,6 +730,35 @@ impl ViewProgram {
         (scale, origin)
     }
 
+    fn source_to_doc(&self, x: f64, y: f64) -> (f64, f64) {
+        let mut cur = ImageSpec::new(self.image_size.x as u32, self.image_size.y as u32);
+        let (mut x, mut y) = (x, y);
+        for m in self.modifiers.iter() {
+            if !m.has_visible_effect() {
+                continue;
+            }
+            if let Some(c) = m.kind.as_crop() {
+                let (cx, cy, _, _) = c.rect_in(cur);
+                x -= cx as f64;
+                y -= cy as f64;
+                cur = m.kind.output_spec(cur);
+                continue;
+            }
+            let out = m.kind.output_spec(cur);
+            if out != cur && cur.w > 0 && cur.h > 0 {
+                x = x * out.w as f64 / cur.w as f64;
+                y = y * out.h as f64 / cur.h as f64;
+            }
+            cur = out;
+        }
+        (x, y)
+    }
+
+    fn cursor_doc_pixel(&self, cx: i64, cy: i64) -> (i64, i64) {
+        let (x, y) = self.source_to_doc(cx as f64, cy as f64);
+        (x.floor() as i64, y.floor() as i64)
+    }
+
     fn doc_region(&self) -> [f32; 4] {
         let src = self.image_size;
         if src == Vec2::ZERO {
@@ -879,23 +919,21 @@ impl ViewProgram {
         px: u32,
         py: u32,
     ) -> Option<[u8; 4]> {
-        let (src_w, src_h) = (image.width.max(1), image.height.max(1));
         let out = chain_output_spec(
             ImageSpec::new(image.width, image.height),
             &plan_modifiers(&self.modifiers),
         );
+        let (dx, dy) = self.source_to_doc(px as f64, py as f64);
+        let (dx, dy) = (dx.floor(), dy.floor());
+        if dx < 0.0 || dy < 0.0 || dx >= out.w as f64 || dy >= out.h as f64 {
+            return None;
+        }
+        let (doc_x, doc_y) = (dx as u32, dy as u32);
         let map = |w: u32, h: u32| -> (u32, u32) {
-            let sx = if w == src_w {
-                px
-            } else {
-                (px as u64 * w as u64 / src_w as u64) as u32
-            };
-            let sy = if h == src_h {
-                py
-            } else {
-                (py as u64 * h as u64 / src_h as u64) as u32
-            };
-            (sx.min(w.saturating_sub(1)), sy.min(h.saturating_sub(1)))
+            (
+                doc_x.min(w.saturating_sub(1)),
+                doc_y.min(h.saturating_sub(1)),
+            )
         };
 
         let (_, sy) = map(out.w, out.h);
@@ -1107,9 +1145,8 @@ impl ViewProgram {
             ImageSpec::new(image.width, image.height),
             &plan_modifiers(&self.modifiers),
         );
-        let (ow, oh) = (out.w as i64, out.h as i64);
-        let ocx = if ow == w { cx } else { cx * ow / w.max(1) };
-        let ocy = if oh == h { cy } else { cy * oh / h.max(1) };
+        let oh = out.h as i64;
+        let (ocx, ocy) = self.cursor_doc_pixel(cx, cy);
 
         let ocoord = |row: i64, col: i64| -> (i64, i64) {
             match self.rotation {
@@ -1189,21 +1226,11 @@ impl ViewProgram {
         let (cx, cy) = (img.x as i64, img.y as i64);
         let half = (size / 2) as i64;
         let image = self.image.as_ref()?;
-        let (w, h) = (image.width as i64, image.height as i64);
+        let (ocx, ocy) = self.cursor_doc_pixel(cx, cy);
 
         let mut pixels = vec![0u8; (size * size * 4) as usize];
         self.with_rasters(image.width, image.height, |text, drawing| {
             self.with_staged(text, drawing, image, |staged, sw, sh| {
-                let ocx = if sw as i64 == w {
-                    cx
-                } else {
-                    cx * sw as i64 / w.max(1)
-                };
-                let ocy = if sh as i64 == h {
-                    cy
-                } else {
-                    cy * sh as i64 / h.max(1)
-                };
                 for row in 0..size as i64 {
                     for col in 0..size as i64 {
                         let (sx, sy) = match self.rotation {
@@ -2880,5 +2907,178 @@ mod document_size_tests {
                 "at {pct}% the viewport and the export planner disagree"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod eyedropper_crop_tests {
+    use super::*;
+    use crate::modifiers::ModifierKind;
+    use crate::modifiers::kinds::{Crop, Resize, ResizeFilter, ResizeMode};
+
+    const W: u32 = 800;
+    const H: u32 = 1040;
+    const MARK: (u32, u32) = (300, 450);
+
+    fn marked() -> Vec<u8> {
+        let mut px = vec![0u8; (W * H * 4) as usize];
+        for y in 0..H {
+            for x in 0..W {
+                let o = ((y * W + x) * 4) as usize;
+                let near = x.abs_diff(MARK.0) <= 4 && y.abs_diff(MARK.1) <= 4;
+                px[o..o + 4].copy_from_slice(if near {
+                    &[255, 0, 0, 255]
+                } else {
+                    &[0, 0, 0, 255]
+                });
+            }
+        }
+        px
+    }
+
+    fn crop(x: f32, y: f32, w: f32, h: f32) -> Modifier {
+        Modifier::new(ModifierKind::Crop(Crop {
+            x,
+            y,
+            width: w,
+            height: h,
+        }))
+    }
+
+    fn half() -> Modifier {
+        Modifier::new(ModifierKind::Resize(Resize {
+            mode: ResizeMode::Percent,
+            width: 50.0,
+            height: 50.0,
+            filter: ResizeFilter::Nearest,
+            lock_aspect: true,
+        }))
+    }
+
+    fn stacks() -> Vec<(&'static str, Vec<Modifier>)> {
+        vec![
+            ("crop", vec![crop(100.0, 200.0, 400.0, 500.0)]),
+            (
+                "crop then resize",
+                vec![crop(100.0, 200.0, 400.0, 500.0), half()],
+            ),
+            (
+                "resize then crop",
+                vec![half(), crop(50.0, 100.0, 200.0, 250.0)],
+            ),
+        ]
+    }
+
+    fn program(modifiers: Vec<Modifier>) -> ViewProgram {
+        let mut p = ViewProgram::default();
+        p.set_image(ImageData::new(marked(), W, H));
+        for m in modifiers {
+            p.modifiers_mut().push(m);
+        }
+        p.set_bounds(Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: 1000.0,
+            height: 800.0,
+        });
+        p.fit();
+        p
+    }
+
+    fn is_mark(px: [u8; 4]) -> bool {
+        px[0] > 200 && px[1] < 30
+    }
+
+    #[test]
+    fn the_eyedropper_reads_the_pixel_under_the_cursor_through_a_crop() {
+        for (label, mods) in stacks() {
+            let p = program(mods);
+            let center = p
+                .image_uv_to_screen(vec2(0.5, 0.5))
+                .expect("the document center is on screen");
+            let got = p
+                .color_at_window(center)
+                .expect("the center is over the image");
+            assert!(
+                is_mark(got),
+                "{label}: the document center shows source pixel {MARK:?}, but the \
+                 eyedropper read {got:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_loupe_centers_on_the_pixel_under_the_cursor_through_a_crop() {
+        for (label, mods) in stacks() {
+            let mut p = program(mods);
+            p.cursor_image_pos = Some(vec2(MARK.0 as f32, MARK.1 as f32));
+            let size = 9u32;
+            let grid = p.cursor_pixels(size).expect("the loupe renders");
+            let c = (((size / 2) * size + size / 2) * 4) as usize;
+            let got = [grid[c], grid[c + 1], grid[c + 2], grid[c + 3]];
+            assert!(
+                is_mark(got),
+                "{label}: the loupe centered on source pixel {MARK:?} shows {got:?}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod crop_stage_space_tests {
+    use super::*;
+    use crate::modifiers::ModifierKind;
+    use crate::modifiers::kinds::{Crop, Resize, ResizeFilter, ResizeMode};
+
+    fn resize_pct(pct: f32) -> Modifier {
+        Modifier::new(ModifierKind::Resize(Resize {
+            mode: ResizeMode::Percent,
+            width: pct,
+            height: pct,
+            filter: ResizeFilter::Lanczos,
+            lock_aspect: true,
+        }))
+    }
+
+    fn crop(x: f32, y: f32, w: f32, h: f32) -> Modifier {
+        Modifier::new(ModifierKind::Crop(Crop {
+            x,
+            y,
+            width: w,
+            height: h,
+        }))
+    }
+
+    fn crop_at(p: &ViewProgram, i: usize) -> (f32, f32, f32, f32) {
+        let c = p.modifiers[i].kind.as_crop().expect("a crop");
+        (c.x, c.y, c.width, c.height)
+    }
+
+    #[test]
+    fn a_new_image_resets_each_crop_to_the_size_it_receives() {
+        let mut p = ViewProgram::default();
+        p.modifiers_mut().push(resize_pct(50.0));
+        p.modifiers_mut().push(crop(10.0, 10.0, 100.0, 100.0));
+        p.set_image(ImageData::new(vec![0u8; 4000 * 3000 * 4], 4000, 3000));
+        assert_eq!(
+            crop_at(&p, 1),
+            (0.0, 0.0, 2000.0, 1500.0),
+            "a crop after a 50% resize receives 2000x1500, so that is its full size"
+        );
+    }
+
+    #[test]
+    fn the_crop_overlay_shows_the_rect_the_renderer_uses() {
+        let mut p = ViewProgram::default();
+        p.set_image(ImageData::new(vec![0u8; 4000 * 3000 * 4], 4000, 3000));
+        p.modifiers_mut().push(resize_pct(100.0));
+        p.modifiers_mut().push(crop(0.0, 0.0, 4000.0, 3000.0));
+        p.modifiers_mut()[0] = resize_pct(50.0);
+        assert_eq!(
+            p.crop_overlay_rect(1),
+            Some((0.0, 0.0, 2000.0, 1500.0)),
+            "after the resize shrank to 50%, the crop's stored 4000x3000 is clamped \
+             to 2000x1500 when rendered, and the overlay must draw that"
+        );
     }
 }

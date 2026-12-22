@@ -20,6 +20,11 @@
 //! Stage sizes come from each modifier's own output_spec, never from a match on
 //! the kind here. A modifier that changes dimensions declares that itself, so
 //! adding one does not mean editing the planner.
+//!
+//! chain_kept_origin is in source pixels, not document pixels. Together with
+//! the executor's chain_kept_extent it names the source region the document
+//! was made from, which is what to_doc subtracts from a source rect. A crop
+//! after a resize therefore contributes its origin scaled back to the source.
 
 use crate::modifiers::{Modifier, StageTransform};
 
@@ -78,8 +83,9 @@ pub fn chain_output_spec(source: ImageSpec, plan: &[PlanItem]) -> ImageSpec {
         .map_or(source, |s| s.output)
 }
 
-pub fn chain_doc_offset(specs: &[StageSpec], plan: &[PlanItem]) -> (f32, f32) {
-    let mut off = (0.0f32, 0.0f32);
+pub fn chain_kept_origin(specs: &[StageSpec], plan: &[PlanItem]) -> (f32, f32) {
+    let mut origin = (0.0f32, 0.0f32);
+    let mut src_per_px = (1.0f32, 1.0f32);
     for (k, item) in plan.iter().enumerate() {
         let (iw, ih) = (specs[k].input.w as f32, specs[k].input.h as f32);
         let (ow, oh) = (specs[k].output.w as f32, specs[k].output.h as f32);
@@ -88,14 +94,16 @@ pub fn chain_doc_offset(specs: &[StageSpec], plan: &[PlanItem]) -> (f32, f32) {
             PlanItem::Fused(_) => StageTransform::Scale,
         };
         match transform {
-            StageTransform::Translate { x, y } => off = (off.0 + x, off.1 + y),
-            StageTransform::Scale if iw > 0.0 && ih > 0.0 => {
-                off = (off.0 * ow / iw, off.1 * oh / ih)
+            StageTransform::Translate { x, y } => {
+                origin = (origin.0 + x * src_per_px.0, origin.1 + y * src_per_px.1)
+            }
+            StageTransform::Scale if ow > 0.0 && oh > 0.0 => {
+                src_per_px = (src_per_px.0 * iw / ow, src_per_px.1 * ih / oh)
             }
             StageTransform::Scale => {}
         }
     }
-    off
+    origin
 }
 
 pub fn stage_inputs(source: ImageSpec, modifiers: &[Modifier]) -> Vec<ImageSpec> {

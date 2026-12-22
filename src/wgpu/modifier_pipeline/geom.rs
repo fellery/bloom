@@ -926,6 +926,66 @@ mod inscribe_tests {
 }
 
 #[cfg(test)]
+mod chain_to_doc_tests {
+    use super::to_doc;
+    use crate::modifiers::kinds::{Crop, Resize, ResizeFilter, ResizeMode};
+    use crate::modifiers::plan::{
+        ImageSpec, chain_kept_origin, chain_output_spec, infer_specs, plan_modifiers,
+    };
+    use crate::modifiers::{Modifier, ModifierKind};
+    use crate::wgpu::modifier_pipeline::executor::chain_kept_extent;
+
+    fn crop(x: f32, y: f32, w: f32, h: f32) -> Modifier {
+        Modifier::new(ModifierKind::Crop(Crop {
+            x,
+            y,
+            width: w,
+            height: h,
+        }))
+    }
+
+    fn resize_pct(pct: f32) -> Modifier {
+        Modifier::new(ModifierKind::Resize(Resize {
+            mode: ResizeMode::Percent,
+            width: pct,
+            height: pct,
+            filter: ResizeFilter::Lanczos,
+            lock_aspect: true,
+        }))
+    }
+
+    #[test]
+    fn the_kept_source_region_maps_onto_the_whole_document() {
+        let src = ImageSpec::new(30000, 30000);
+        for (label, mods, kept_src) in [
+            (
+                "crop then resize",
+                vec![crop(6000.0, 6000.0, 12000.0, 12000.0), resize_pct(50.0)],
+                [6000.0, 6000.0, 18000.0, 18000.0],
+            ),
+            (
+                "resize then crop",
+                vec![resize_pct(50.0), crop(2000.0, 2000.0, 6000.0, 6000.0)],
+                [4000.0, 4000.0, 16000.0, 16000.0],
+            ),
+        ] {
+            let plan = plan_modifiers(&mods);
+            let specs = infer_specs(src, &plan);
+            let doc = chain_output_spec(src, &plan);
+            let kept = chain_kept_extent(&specs, &plan, (src.w, src.h));
+            let offset = chain_kept_origin(&specs, &plan);
+            let mapped = to_doc(kept_src, kept, (doc.w, doc.h), offset);
+            assert_eq!(
+                mapped,
+                [0.0, 0.0, doc.w as f32, doc.h as f32],
+                "{label}: the source region the document was made from must \
+                 cover the document exactly (offset {offset:?}, kept {kept:?})"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod to_doc_tests {
     use super::to_doc;
 
