@@ -12,6 +12,20 @@
 //! flight when it lands, so anything tagged with an older epoch is discarded
 //! rather than displayed.
 //!
+//! Positions are measured from the container's start_time, not from zero.
+//! Transport streams and MPEG program streams routinely start at 1.4s or far
+//! later, while the probed duration, the scrub bar and trim all count from
+//! zero; reporting raw timestamps made a .ts stop that much early and seek
+//! that much off. stream_origin is subtracted from every decoded timestamp
+//! and added back to every seek.
+//!
+//! A precise seek must land at or before its target, then decode forward. Most
+//! containers do; MPEG-TS has no index, and its timestamp bisection lands on
+//! the keyframe after the target, so a precise seek to 2s showed 2.5s. When the
+//! first frame decoded after a precise seek is already past the target, the
+//! seek is repeated from further back, doubling the lead up to MAX_SEEK_LEAD.
+//! The retry keeps the seek's epoch, because the UI is still waiting on it.
+//!
 //! Opening waits for the first frame on the UI thread, so it also watches eos:
 //! a stream that reaches end of file without producing a frame would otherwise
 //! leave the decode thread waiting for a command and the UI waiting for a
@@ -679,6 +693,8 @@ enum Flow {
 
 const MAX_PENDING_FRAMES: usize = 24;
 
+const MAX_SEEK_LEAD: Duration = Duration::from_secs(8);
+
 fn drain_pending(frame_tx: &Sender<VideoFrame>, pending: &mut VecDeque<VideoFrame>) -> Flow {
     while let Some(frame) = pending.pop_front() {
         match frame_tx.try_send(frame) {
@@ -789,6 +805,7 @@ fn run_decode(
 ) -> Result<(), ImageError> {
     init_ffmpeg()?;
     let mut ictx = ffmpeg::format::input(&info.path).map_err(err)?;
+    let origin = stream_origin(&ictx);
 
     let stream = ictx
         .streams()
@@ -850,10 +867,19 @@ fn run_decode(
     let mut seek_target = Duration::ZERO;
     let mut pending_seek: Option<(Duration, bool)> = None;
     let mut pending_frames: VecDeque<VideoFrame> = VecDeque::new();
+    let mut lead = Duration::ZERO;
+    let mut retry = false;
+    let mut verify_landing = false;
 
     'outer: loop {
         if let Some((target, precise)) = pending_seek.take() {
-            let ts = target.as_micros() as i64;
+            if !std::mem::take(&mut retry) {
+                lead = Duration::ZERO;
+                epoch += 1;
+            }
+            let from = target.saturating_sub(lead);
+            verify_landing = precise && !from.is_zero() && lead < MAX_SEEK_LEAD;
+            let ts = (from + origin).as_micros() as i64;
             ictx.seek(ts, ..ts).map_err(err)?;
             pending_frames.clear();
             decoder.flush();
@@ -869,7 +895,6 @@ fn run_decode(
             }
             eos.store(false, Ordering::Relaxed);
             seek_target = if precise { target } else { Duration::ZERO };
-            epoch += 1;
         }
 
         let mut next_seek: Option<(Duration, bool)> = None;
@@ -891,7 +916,14 @@ fn run_decode(
             if index == video_index {
                 decoder.send_packet(&packet).map_err(err)?;
                 while decoder.receive_frame(&mut decoded).is_ok() {
-                    let pts = ts_to_duration(decoded.pts().or_else(|| decoded.timestamp()), tb);
+                    let pts = ts_to_duration(decoded.pts().or_else(|| decoded.timestamp()), tb)
+                        .saturating_sub(origin);
+                    if std::mem::take(&mut verify_landing) && pts > seek_target {
+                        lead = (lead * 2).max(Duration::from_millis(500));
+                        retry = true;
+                        next_seek = Some((seek_target, true));
+                        break 'packets;
+                    }
                     if pts < seek_target {
                         continue;
                     }
@@ -914,7 +946,8 @@ fn run_decode(
                     let apts = ts_to_duration(
                         decoded_audio.pts().or_else(|| decoded_audio.timestamp()),
                         audio_tb,
-                    );
+                    )
+                    .saturating_sub(origin);
                     if apts < seek_target {
                         continue;
                     }
@@ -941,7 +974,8 @@ fn run_decode(
 
         let _ = decoder.send_eof();
         while decoder.receive_frame(&mut decoded).is_ok() {
-            let pts = ts_to_duration(decoded.pts().or_else(|| decoded.timestamp()), tb);
+            let pts = ts_to_duration(decoded.pts().or_else(|| decoded.timestamp()), tb)
+                .saturating_sub(origin);
             if pts < seek_target {
                 continue;
             }
@@ -985,6 +1019,15 @@ fn target_layout(channels: u16) -> ffmpeg::ChannelLayout {
     match channels {
         1 => ffmpeg::ChannelLayout::MONO,
         _ => ffmpeg::ChannelLayout::STEREO,
+    }
+}
+
+pub(crate) fn stream_origin(ictx: &ffmpeg::format::context::Input) -> Duration {
+    let start = unsafe { (*ictx.as_ptr()).start_time };
+    if start == ffmpeg::ffi::AV_NOPTS_VALUE || start <= 0 {
+        Duration::ZERO
+    } else {
+        Duration::from_micros(start as u64)
     }
 }
 
@@ -1139,5 +1182,57 @@ mod tests {
                  command at end of file while the UI thread waits for a first frame"
             ),
         }
+    }
+
+    fn offset_ts() -> Option<PathBuf> {
+        clip(
+            "offset.ts",
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=32x32:rate=10:duration=3",
+                "-c:v",
+                "mpeg2video",
+                "-g",
+                "5",
+                "-output_ts_offset",
+                "10",
+                "-f",
+                "mpegts",
+            ],
+        )
+    }
+
+    fn landed(v: &mut VideoState) -> Duration {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if v.present().is_some() {
+                return v.position();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the seek never landed");
+    }
+
+    #[test]
+    fn a_stream_that_starts_late_plays_from_zero() {
+        let Some(path) = offset_ts() else {
+            return;
+        };
+        let info = probe_video(&path).expect("probe");
+        let mut v = VideoState::new(info).expect("open");
+        assert!(
+            v.position() < Duration::from_millis(200),
+            "the first frame of a stream whose timestamps start at 11.4s is at \
+             {:?}, but duration, scrub and trim all count from zero",
+            v.position()
+        );
+        v.seek(Duration::from_secs(2), true);
+        let at = landed(&mut v);
+        assert!(
+            (Duration::from_millis(1950)..Duration::from_millis(2200)).contains(&at),
+            "a precise seek to 2s landed at {at:?}"
+        );
     }
 }

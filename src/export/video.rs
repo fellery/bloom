@@ -3,6 +3,15 @@
 //! Frames are still held in memory as a decoded sequence rather than streamed,
 //! so this path's peak use scales with clip length. That is the remaining
 //! memory ceiling for video, mirroring the one still present on image loading.
+//!
+//! Trim times count from zero, but decoded timestamps count from the
+//! container's start_time, which transport streams put at 1.4s or later. Both
+//! trim bounds and the audio shift therefore add stream_origin before they are
+//! compared with timestamps, or a trimmed .ts export found no frames at all.
+//! The trim seek is in microseconds, the unit avformat_seek_file reads when no
+//! stream is named; passing stream time base units seeked to a fraction of the
+//! trim start. It also starts SEEK_LEAD early, because an MPEG-TS seek lands
+//! on the keyframe after its target and would drop the head of the trim.
 
 use std::path::Path;
 use std::time::Duration;
@@ -21,6 +30,8 @@ use super::{ExportData, Geom, VideoExportInfo, ctx_with, geom_of, layer_views, p
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
+
+const SEEK_LEAD: Duration = Duration::from_secs(8);
 
 fn audio_ts(tb: &Rational, at: Option<Duration>) -> Option<i64> {
     let at = at?;
@@ -296,10 +307,10 @@ pub(super) fn encode_video(
         }
     };
 
-    let (trim_start_ts, trim_end_ts) = match data.trim {
-        Some((start, end)) => (to_ts(start), Some(to_ts(end))),
-        None => (0, None),
-    };
+    let origin = crate::wgpu::media::video::stream_origin(&ictx);
+    let trim_start = data.trim.map_or(Duration::ZERO, |(s, _)| s);
+    let trim_start_ts = to_ts(origin + trim_start);
+    let trim_end_ts = data.trim.map(|(_, end)| to_ts(origin + end));
     let span = data
         .trim
         .map(|(s, e)| e.saturating_sub(s))
@@ -317,8 +328,9 @@ pub(super) fn encode_video(
         _ => 0,
     };
 
-    if trim_start_ts > 0 {
-        ictx.seek(trim_start_ts, ..trim_start_ts).map_err(err)?;
+    if !trim_start.is_zero() {
+        let from = (origin + trim_start.saturating_sub(SEEK_LEAD)).as_micros() as i64;
+        ictx.seek(from, ..from).map_err(err)?;
         decoder.flush();
     }
 
@@ -389,8 +401,11 @@ pub(super) fn encode_video(
         } else if let Some(audio) = &out.audio
             && index == audio.in_index
         {
-            let a_start = audio_ts(&audio.in_tb, data.trim.map(|(s, _)| s));
-            let a_end = audio_ts(&audio.in_tb, data.trim.map(|(_, e)| e));
+            let a_start = audio_ts(
+                &audio.in_tb,
+                Some(origin + trim_start).filter(|d| !d.is_zero()),
+            );
+            let a_end = audio_ts(&audio.in_tb, data.trim.map(|(_, e)| origin + e));
             let pts = packet.pts().or_else(|| packet.dts()).unwrap_or(0);
             if let Some(end) = a_end
                 && pts >= end
@@ -736,6 +751,81 @@ mod tests {
         assert!(
             g > 100 && r < 80 && b < 80,
             "first kept frame should come from the green section, got ({r},{g},{b})"
+        );
+    }
+
+    #[test]
+    fn a_stream_that_starts_late_exports_the_trimmed_span() {
+        let Some(ffmpeg_exe) = ffmpeg_exe() else {
+            eprintln!("vendored ffmpeg.exe not found, skipping");
+            return;
+        };
+        let dir = std::env::temp_dir().join("bloom_video_origin_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("input.ts");
+        let output = dir.join("tail.mp4");
+
+        let status = Command::new(&ffmpeg_exe)
+            .args([
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:size=32x32:duration=1:rate=10",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=green:size=32x32:duration=2:rate=10",
+                "-filter_complex",
+                "[0:v][1:v]concat=n=2:v=1[v]",
+                "-map",
+                "[v]",
+                "-c:v",
+                "mpeg2video",
+                "-g",
+                "5",
+                "-output_ts_offset",
+                "10",
+                "-f",
+                "mpegts",
+            ])
+            .arg(&input)
+            .status()
+            .expect("run ffmpeg");
+        assert!(status.success(), "sample generation failed");
+
+        let info = probe_video(&input).expect("probe input");
+        let data = ExportData {
+            source: ExportSource::Video(VideoExportInfo {
+                path: input.clone(),
+                frame_count: info.frame_count,
+                duration: info.duration,
+            }),
+            width: info.width,
+            height: info.height,
+            modifiers: Vec::new(),
+            rotation: 0,
+            trim: Some((Duration::from_millis(1500), Duration::from_millis(2500))),
+        };
+        do_export(data, &output, |_| {}).expect(
+            "a trim measured from zero must find frames in a stream whose \
+             timestamps start at 11.4s",
+        );
+
+        let out_info = probe_video(&output).expect("probe output");
+        let secs = out_info.duration.as_secs_f64();
+        assert!((0.7..=1.3).contains(&secs), "expected about 1s, got {secs}");
+        let decoded = Command::new(&ffmpeg_exe)
+            .arg("-i")
+            .arg(&output)
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"])
+            .output()
+            .expect("decode output");
+        assert!(decoded.status.success());
+        let (r, g, b) = (decoded.stdout[0], decoded.stdout[1], decoded.stdout[2]);
+        assert!(
+            g > 100 && r < 80 && b < 80,
+            "the first kept frame should be green, got ({r},{g},{b})"
         );
     }
 }
