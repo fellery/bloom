@@ -591,7 +591,7 @@ impl ViewProgram {
         }
     }
 
-    fn effective_display_size(&self) -> Vec2 {
+    pub fn effective_display_size(&self) -> Vec2 {
         if self.image_size == Vec2::ZERO {
             return self.image_size;
         }

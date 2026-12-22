@@ -15,17 +15,20 @@
 //! window; as a chain stage each crop reframes whatever the one before it
 //! produced, which is what makes crop, effect, crop possible.
 //!
-//! update refits the view by comparing document_size across the edit, rather
-//! than listing the messages that resize. The list form only named Resize's
+//! update refits the view by comparing the displayed size across the edit,
+//! rather than listing the messages that resize. The list form only named Resize's
 //! width and height, so editing a crop, dragging the crop overlay, disabling a
 //! resize, or removing one all left the view scaled for the previous document.
 //! Any new geometry-changing modifier would have joined them. Comparing sizes
 //! also leaves a size-preserving edit alone, which matters because a refit
 //! fights a user who zoomed in deliberately.
 //!
-//! Opening and closing the crop tool is the one refit this cannot see: it
-//! switches the view between the cropped and uncropped extents while the
-//! document keeps its size, so SelectTool refits explicitly.
+//! The displayed size, not the document size, because the crop tool shows the
+//! image before the crop it edits. Dragging a handle changes the document but
+//! not what is on screen, and refitting on it threw away the zoom the user had
+//! set to place the handle precisely. Opening and closing the tool is the
+//! reverse: the view switches extents while the document keeps its size, so
+//! SelectTool refits explicitly.
 
 use iced::Task;
 
@@ -88,10 +91,10 @@ pub fn update(
     timed: bool,
     msg: EditMsg,
 ) -> Task<Message> {
-    let doc_before = program.document_size();
+    let shown_before = program.effective_display_size();
     let task = update_inner(state, program, timed, msg);
     program.selected_modifier = state.active;
-    if program.document_size() != doc_before {
+    if program.effective_display_size() != shown_before {
         program.fit();
     }
     task
@@ -661,6 +664,30 @@ mod fit_on_resize_tests {
             "dragging the crop overlay left the view at scale {}",
             p.scale()
         );
+    }
+
+    #[test]
+    fn dragging_a_crop_handle_keeps_the_zoom_the_user_set() {
+        let mut state = EditState::default();
+        let mut p = program_with_crop();
+        let _ = update(&mut state, &mut p, false, EditMsg::SelectTool(Tool::Crop));
+        p.set_scale(4.0, Vec2::new(500.0, 400.0));
+        let zoomed = p.scale();
+
+        for rect in [(0.0, 0.0, 200.0, 150.0), (10.0, 20.0, 300.0, 100.0)] {
+            let _ = update(
+                &mut state,
+                &mut p,
+                false,
+                EditMsg::SetCropRect(0, rect.0, rect.1, rect.2, rect.3),
+            );
+            assert_eq!(
+                p.scale(),
+                zoomed,
+                "dragging a crop handle to {rect:?} moved the view, so the \
+                 corner the user zoomed in on is no longer under the cursor"
+            );
+        }
     }
 
     #[test]
