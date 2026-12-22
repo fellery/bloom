@@ -792,12 +792,13 @@ impl ImageData {
     }
 
     pub fn load_eps(path: &Path) -> Result<Self, ImageError> {
-        use std::process::Command;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
 
         let tmp = std::env::temp_dir().join(format!(
             "bloom_eps_{}_{}.png",
             std::process::id(),
-            path.file_stem().and_then(|s| s.to_str()).unwrap_or("out")
+            NEXT.fetch_add(1, Ordering::Relaxed)
         ));
 
         let gs_candidates: &[&str] = if cfg!(windows) {
@@ -808,7 +809,7 @@ impl ImageData {
 
         let gs = gs_candidates
             .iter()
-            .find(|&&bin| Command::new(bin).arg("-v").output().is_ok())
+            .find(|&&bin| ghostscript(bin).arg("-v").output().is_ok())
             .copied()
             .ok_or_else(|| {
                 ImageError::IoError(Error::other(
@@ -816,20 +817,13 @@ impl ImageData {
                 ))
             })?;
 
-        let status = Command::new(gs)
-            .args([
-                "-dNOPAUSE",
-                "-dBATCH",
-                "-dSAFER",
-                "-sDEVICE=pngalpha",
-                "-r150",
-                &format!("-sOutputFile={}", tmp.display()),
-                path.to_str().unwrap_or_default(),
-            ])
-            .status()
+        let output = ghostscript(gs)
+            .args(eps_args(&tmp, path))
+            .output()
             .map_err(|e| ImageError::IoError(Error::other(e)))?;
 
-        if !status.success() {
+        if !output.status.success() {
+            let _ = std::fs::remove_file(&tmp);
             return Err(ImageError::IoError(Error::other(
                 "Ghostscript failed to render EPS",
             )));
@@ -945,6 +939,40 @@ fn raw_orientation(o: rawler::decoders::Orientation) -> Option<image::metadata::
         R::Rotate270 => 8,
     };
     image::metadata::Orientation::from_exif(exif)
+}
+
+fn ghostscript(bin: &str) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new(bin);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+fn eps_args(out: &Path, input: &Path) -> Vec<std::ffi::OsString> {
+    let mut output = std::ffi::OsString::from("-sOutputFile=");
+    output.push(out.as_os_str().to_string_lossy().replace('%', "%%"));
+    let mut args: Vec<std::ffi::OsString> = [
+        "-q",
+        "-dNOPAUSE",
+        "-dBATCH",
+        "-dSAFER",
+        "-dEPSCrop",
+        "-dFirstPage=1",
+        "-dLastPage=1",
+        "-sDEVICE=pngalpha",
+        "-r150",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    args.push(output);
+    args.push(input.as_os_str().to_owned());
+    args
 }
 
 #[cfg(test)]
@@ -1235,5 +1263,18 @@ mod tests {
             "half-transparent red loaded as ({r},{g},{b},{a}); every other loader \
              gives straight alpha, so premultiplied red reads as dark red"
         );
+    }
+
+    #[test]
+    fn eps_renders_at_its_bounding_box_and_keeps_both_paths_intact() {
+        let out = Path::new("/tmp/100%_done.png");
+        let input = Path::new("/scans/50% off.eps");
+        let args = eps_args(out, input);
+        assert!(args.iter().any(|a| a == "-dEPSCrop"), "{args:?}");
+        assert!(
+            args.iter().any(|a| a == "-sOutputFile=/tmp/100%%_done.png"),
+            "a bare % is a page-number template to Ghostscript: {args:?}"
+        );
+        assert_eq!(args.last().map(|a| a.as_os_str()), Some(input.as_os_str()));
     }
 }
