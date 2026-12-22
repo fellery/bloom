@@ -9,6 +9,10 @@
 //! Alpha multiplies the fade in and the fade out together, so a toast dismissed
 //! before it finished arriving fades from wherever it had got to instead of
 //! snapping to full opacity first.
+//!
+//! The dismiss button names its toast by id, not by position: a tick can drop
+//! an earlier toast between drawing the button and the click arriving, and an
+//! index would then point at a neighbor.
 
 use std::time::{Duration, Instant};
 
@@ -68,6 +72,7 @@ impl Notification {
 
 #[derive(Debug, Clone)]
 pub struct NotificationEntry {
+    pub id: u64,
     pub notification: Notification,
     pub pushed_at: Instant,
     pub dismissing_at: Option<Instant>,
@@ -75,7 +80,9 @@ pub struct NotificationEntry {
 
 impl NotificationEntry {
     pub fn new(notification: Notification) -> Self {
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         Self {
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             notification,
             pushed_at: Instant::now(),
             dismissing_at: None,
@@ -119,11 +126,10 @@ pub fn view<'a>(notifications: &'a [NotificationEntry]) -> Element<'a, Message> 
     let now = Instant::now();
     let toasts: Vec<Element<'a, Message>> = notifications
         .iter()
-        .enumerate()
-        .map(|(i, entry)| {
+        .map(|entry| {
             let alpha = entry.alpha(now);
             let offset_x = (1.0 - alpha) * (TOAST_WIDTH + PAD * 2.0);
-            SlideIn::new(toast_view(i, &entry.notification, alpha), offset_x).into()
+            SlideIn::new(toast_view(entry.id, &entry.notification, alpha), offset_x).into()
         })
         .collect();
 
@@ -142,7 +148,7 @@ pub fn view<'a>(notifications: &'a [NotificationEntry]) -> Element<'a, Message> 
         .into()
 }
 
-fn toast_view(index: usize, n: &Notification, alpha: f32) -> Element<'_, Message> {
+fn toast_view(id: u64, n: &Notification, alpha: f32) -> Element<'_, Message> {
     let (icon_bytes, accent_fn): (&'static [u8], fn(&iced::Theme) -> Color) = match n.kind {
         NotificationKind::Info => (
             include_bytes!("../../assets/icons/check.svg"),
@@ -182,7 +188,7 @@ fn toast_view(index: usize, n: &Notification, alpha: f32) -> Element<'_, Message
         .width(Length::Fixed(BUTTON_SIZE))
         .height(Length::Fixed(BUTTON_SIZE)),
     )
-    .on_press(Message::DismissNotification(index))
+    .on_press(Message::DismissNotification(id))
     .style(move |theme, status| toast_dismiss_style(theme, status, alpha))
     .padding(PAD);
 

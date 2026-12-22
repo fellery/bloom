@@ -159,7 +159,7 @@ pub enum Message {
     UiScaleDown,
     UiScaleReset,
     Notify(Notification),
-    DismissNotification(usize),
+    DismissNotification(u64),
     NotificationTick(Instant),
     Edit(EditMsg),
     ExportImage,
@@ -461,12 +461,15 @@ impl App {
             }
             Message::UiScaleUp => {
                 self.config.ui_scale = (self.config.ui_scale + UI_SCALE_STEP).min(UI_SCALE_MAX);
+                self.config_dirty = true;
             }
             Message::UiScaleDown => {
                 self.config.ui_scale = (self.config.ui_scale - UI_SCALE_STEP).max(UI_SCALE_MIN);
+                self.config_dirty = true;
             }
             Message::UiScaleReset => {
                 self.config.ui_scale = UI_SCALE_DEFAULT;
+                self.config_dirty = true;
             }
             Message::ToggleCheckerboard => {
                 self.program.show_checkerboard = !self.program.show_checkerboard;
@@ -484,9 +487,9 @@ impl App {
             Message::Notify(n) => {
                 self.notifications.push(NotificationEntry::new(n));
             }
-            Message::DismissNotification(i) => {
-                if let Some(entry) = self.notifications.get_mut(i) {
-                    entry.dismissing_at = Some(Instant::now());
+            Message::DismissNotification(id) => {
+                if let Some(entry) = self.notifications.iter_mut().find(|e| e.id == id) {
+                    entry.dismissing_at.get_or_insert_with(Instant::now);
                 }
             }
             Message::NotificationTick(now) => {
@@ -986,5 +989,37 @@ mod tests {
         let _ = app.update(Message::ClipboardLoaded(image(8, 8)));
         assert_eq!(app.gallery.next(), Some(&dir.join("b.png")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_ui_scale_change_is_saved_with_the_next_settings_write() {
+        let mut app = app();
+        let _ = app.update(Message::UiScaleUp);
+        assert!(app.config_dirty);
+    }
+
+    #[test]
+    fn dismissing_a_toast_finds_it_by_identity_and_does_not_restart_its_fade() {
+        let mut app = app();
+        for text in ["first", "second", "third"] {
+            let _ = app.update(Message::Notify(Notification::info(text)));
+        }
+        let second = app.notifications[1].id;
+        let _ = app.update(Message::DismissNotification(app.notifications[0].id));
+        app.notifications[0].dismissing_at = Some(Instant::now() - Duration::from_secs(5));
+        let _ = app.update(Message::NotificationTick(Instant::now()));
+        assert_eq!(app.notifications.len(), 2);
+
+        let _ = app.update(Message::DismissNotification(second));
+        let started = app.notifications[0]
+            .dismissing_at
+            .expect("second is fading");
+        assert_eq!(
+            app.notifications[1].dismissing_at, None,
+            "third was untouched"
+        );
+
+        let _ = app.update(Message::DismissNotification(second));
+        assert_eq!(app.notifications[0].dismissing_at, Some(started));
     }
 }
