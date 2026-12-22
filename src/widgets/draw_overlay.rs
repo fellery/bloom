@@ -13,6 +13,12 @@
 //! painting, and the brush circle gives way to a crosshair while Alt is held.
 //! The pick is an edit like any other, so it can be undone.
 //!
+//! In shape mode a press only remembers where the drag began. The shape starts
+//! once the cursor has moved, so a click leaves no dot, and every move after
+//! that sets its far corner. Pressing or releasing Shift mid-drag re-sends the
+//! corner so the square or 45 degree snap follows the key straight away. The
+//! cursor is a crosshair, since a shape is placed by its corners, not a brush.
+//!
 //! Points closer together than MIN_POINT_DIST are dropped. The stroke stays
 //! continuous under a fast cursor anyway, because the raster walks the segment
 //! between consecutive points and stamps a dab every brush spacing. Keeping
@@ -50,6 +56,9 @@ struct State {
     last_screen: Vec2,
     shift: bool,
     alt: bool,
+    shape_from: Option<[f32; 2]>,
+    shape_started: bool,
+    last_uv: [f32; 2],
     nav: NavState,
 }
 
@@ -60,6 +69,7 @@ pub struct DrawOverlay {
     color: [f32; 3],
     last_point: Option<[f32; 2]>,
     erasing: bool,
+    shapes: bool,
 }
 
 impl DrawOverlay {
@@ -77,7 +87,21 @@ impl DrawOverlay {
             color,
             last_point,
             erasing: false,
+            shapes: false,
         }
+    }
+
+    pub fn shapes(mut self, shapes: bool) -> Self {
+        self.shapes = shapes;
+        self
+    }
+
+    fn shape_end(&self, state: &State) -> Message {
+        EditMsg::Update(
+            self.modifier_idx,
+            ModifierParam::DrawingShapeEnd(state.last_uv, state.shift),
+        )
+        .into()
     }
 
     pub fn erasing(mut self, erasing: bool) -> Self {
@@ -151,8 +175,13 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
         }
 
         if let Event::Keyboard(keyboard::Event::ModifiersChanged(m)) = event {
+            let shift_changed = state.shift != m.shift();
             state.shift = m.shift();
             state.alt = m.alt();
+            if shift_changed && state.drawing && state.shape_started {
+                shell.publish(self.shape_end(state));
+                shell.request_redraw();
+            }
             return;
         }
 
@@ -179,6 +208,12 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
                 };
                 state.drawing = true;
                 state.last_screen = local;
+                if self.shapes {
+                    state.shape_from = Some([uv.x, uv.y]);
+                    state.shape_started = false;
+                    shell.capture_event();
+                    return;
+                }
                 let start = match self.last_point {
                     Some(p) if state.shift => p,
                     _ => [uv.x, uv.y],
@@ -203,7 +238,27 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
             }
             mouse::Event::CursorMoved { .. } => {
                 let Some(local) = local else { return };
-                if state.drawing {
+                if state.drawing && self.shapes {
+                    if let Some(from) = state.shape_from
+                        && (state.shape_started
+                            || (local - state.last_screen).length() >= MIN_POINT_DIST)
+                        && let Some(uv) = self.stroke_point(local)
+                    {
+                        if !state.shape_started {
+                            state.shape_started = true;
+                            shell.publish(
+                                EditMsg::Update(
+                                    self.modifier_idx,
+                                    ModifierParam::DrawingShapeStart(from),
+                                )
+                                .into(),
+                            );
+                        }
+                        state.last_uv = [uv.x, uv.y];
+                        shell.publish(self.shape_end(state));
+                    }
+                    shell.capture_event();
+                } else if state.drawing {
                     if (local - state.last_screen).length() >= MIN_POINT_DIST
                         && let Some(uv) = self.stroke_point(local)
                     {
@@ -222,6 +277,8 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
             }
             mouse::Event::ButtonReleased(mouse::Button::Left) if state.drawing => {
                 state.drawing = false;
+                state.shape_from = None;
+                state.shape_started = false;
                 shell.capture_event();
                 shell.request_redraw();
             }
@@ -242,7 +299,7 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
             return nav;
         }
         let inside = cursor.position_in(layout.bounds());
-        if state.alt && !self.erasing && !state.drawing && inside.is_some() {
+        if inside.is_some() && (self.shapes || state.alt && !self.erasing && !state.drawing) {
             return mouse::Interaction::Crosshair;
         }
         let over_brush = inside.is_some_and(|p| self.shows_brush(vec2(p.x, p.y)));
@@ -263,7 +320,7 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
         cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
-        if tree.state.downcast_ref::<State>().alt && !self.erasing {
+        if self.shapes || tree.state.downcast_ref::<State>().alt && !self.erasing {
             return;
         }
         let bounds = layout.bounds();
@@ -384,6 +441,46 @@ mod tests {
         assert!(
             matches!(sent.as_slice(), [Message::Edit(EditMsg::PickColor(0, x, y))] if *x == at.x && *y == at.y),
             "{sent:?}"
+        );
+    }
+
+    #[test]
+    fn a_shape_starts_on_the_first_move_and_follows_shift() {
+        let mut h = Harness::new(
+            DrawOverlay::new(program(), 0, 10.0, [1.0; 3], None).shapes(true),
+            Size::new(400.0, 300.0),
+        );
+        assert_eq!(h.interaction(h.center()), mouse::Interaction::Crosshair);
+        let at = h.center();
+        assert!(params(h.click(at)).is_empty(), "a click left a shape");
+
+        let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let moved = |p: Point| Event::Mouse(mouse::Event::CursorMoved { position: p });
+        assert!(params(h.send(press, at).1).is_empty());
+        let to = Point::new(at.x + 40.0, at.y + 20.0);
+        let sent = params(h.send(moved(to), to).1);
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [
+                    ModifierParam::DrawingShapeStart([x0, _]),
+                    ModifierParam::DrawingShapeEnd([x1, _], false)
+                ] if (x0 - 0.5).abs() < 1e-3 && (x1 - 0.6).abs() < 1e-3
+            ),
+            "{sent:?}"
+        );
+        let sent = params(
+            h.send(
+                Event::Keyboard(keyboard::Event::ModifiersChanged(
+                    keyboard::Modifiers::SHIFT,
+                )),
+                to,
+            )
+            .1,
+        );
+        assert!(
+            matches!(sent.as_slice(), [ModifierParam::DrawingShapeEnd([x, _], true)] if (x - 0.6).abs() < 1e-3),
+            "pressing Shift mid-drag did not re-snap: {sent:?}"
         );
     }
 

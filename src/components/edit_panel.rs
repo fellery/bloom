@@ -81,6 +81,17 @@ pub fn view<'a>(
             ),
             with_tooltip_key(
                 tool_button(
+                    include_bytes!("../../assets/icons/shapes.svg"),
+                    Tool::Shape,
+                    selected_tool,
+                ),
+                "Shapes",
+                Position::Left,
+                keymap,
+                Action::ToolShape,
+            ),
+            with_tooltip_key(
+                tool_button(
                     include_bytes!("../../assets/icons/text.svg"),
                     Tool::Text,
                     selected_tool,

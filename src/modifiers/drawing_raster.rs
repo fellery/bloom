@@ -9,13 +9,19 @@
 //! removes earlier strokes and never the picture underneath. Its coverage still
 //! goes through the stroke mask, so overlapping dabs erase no harder than one.
 //!
+//! A shape is stamped with the same brush along its outline, or filled with
+//! analytic coverage, into the same mask, so it composites, erases and undoes
+//! like a stroke. While it is dragged only its end point changes, and the cache
+//! restores the base under its last box and redraws it there rather than
+//! rebuilding the layer.
+//!
 //! Completed strokes are baked into a base buffer and never re-rasterized. Only
 //! the stroke currently being drawn is redrawn each frame, and only within its
 //! own dirty rect, so cost tracks what the user is doing rather than the
 //! history behind it.
 
 use crate::modifiers::cpu::{blend_over, f32_to_pixel, pixel_to_f32, smoothstep};
-use crate::modifiers::kinds::{Drawing, Stroke};
+use crate::modifiers::kinds::{Drawing, Shape, Stroke};
 
 pub const MAX_LAYER_SIDE: u32 = 8192;
 
@@ -173,14 +179,20 @@ impl DrawingLayerCache {
             match &self.active {
                 Some(act) => {
                     let same_brush = act.id.brush == s.brush_sig();
-                    let extends = same_brush
-                        && s.points.len() >= act.id.n_points
-                        && s.points_sig(act.id.n_points) == act.id.points;
-                    if !extends {
-                        return self.rebuild(d);
-                    }
-                    if s.points.len() > act.id.n_points {
-                        dirty = union(dirty, self.extend_active(s));
+                    if same_brush && s.shape != Shape::Free {
+                        if act.id != StrokeId::of(s) {
+                            dirty = union(dirty, self.redraw_active(s));
+                        }
+                    } else {
+                        let extends = same_brush
+                            && s.points.len() >= act.id.n_points
+                            && s.points_sig(act.id.n_points) == act.id.points;
+                        if !extends {
+                            return self.rebuild(d);
+                        }
+                        if s.points.len() > act.id.n_points {
+                            dirty = union(dirty, self.extend_active(s));
+                        }
                     }
                     if last {
                         return dirty;
@@ -241,11 +253,171 @@ impl DrawingLayerCache {
             },
             bbox: None,
         };
-        let stamped = self.stamp_points(&mut act, s, 0);
+        let stamped = if s.shape == Shape::Free {
+            self.stamp_points(&mut act, s, 0)
+        } else {
+            self.stamp_shape(s)
+        };
         self.composite(&act, stamped);
         act.bbox = union(act.bbox, stamped);
         self.active = Some(act);
         stamped
+    }
+
+    fn redraw_active(&mut self, s: &Stroke) -> Option<Rect> {
+        let mut act = self.active.take().unwrap();
+        if let Some([x0, y0, x1, y1]) = act.bbox {
+            for y in y0..y1 {
+                let row = (y * self.w + x0) as usize;
+                self.mask[row..row + (x1 - x0) as usize].fill(0);
+            }
+        }
+        let stamped = self.stamp_shape(s);
+        let area = union(act.bbox, stamped);
+        self.composite(&act, area);
+        act.bbox = stamped;
+        act.id = StrokeId::of(s);
+        self.active = Some(act);
+        area
+    }
+
+    fn stamp_shape(&mut self, s: &Stroke) -> Option<Rect> {
+        let (Some(a), Some(b)) = (s.points.first(), s.points.last()) else {
+            return None;
+        };
+        let (w, h) = (self.w as f32, self.h as f32);
+        let a = [a[0] * w, a[1] * h];
+        let b = [b[0] * w, b[1] * h];
+        let brush = brush_for(s, self.sx.min(self.sy));
+        match s.shape {
+            Shape::Free => None,
+            Shape::Line => self.stamp_path(&[a, b], &brush),
+            Shape::Arrow => {
+                let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                let len = dx.hypot(dy);
+                if len <= 0.0 {
+                    return self.stamp_path(&[a], &brush);
+                }
+                let (ux, uy) = (dx / len, dy / len);
+                let head = (brush.outer * 5.0).max(6.0).min(len * 0.6);
+                let base = [b[0] - ux * head, b[1] - uy * head];
+                let half = head * 0.5;
+                let left = [base[0] - uy * half, base[1] + ux * half];
+                let right = [base[0] + uy * half, base[1] - ux * half];
+                let shaft_end = [b[0] - ux * head * 0.5, b[1] - uy * head * 0.5];
+                union(
+                    self.stamp_path(&[a, shaft_end], &brush),
+                    self.fill_triangle(b, left, right),
+                )
+            }
+            Shape::Rect if s.fill => self.fill_rect(a, b),
+            Shape::Rect => self.stamp_path(&[a, [b[0], a[1]], b, [a[0], b[1]], a], &brush),
+            Shape::Ellipse if s.fill => self.fill_ellipse(a, b),
+            Shape::Ellipse => {
+                let c = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+                let (rx, ry) = (((b[0] - a[0]) * 0.5).abs(), ((b[1] - a[1]) * 0.5).abs());
+                let n = (((rx + ry) * std::f32::consts::PI / 2.0) as usize).clamp(16, 4096);
+                let path: Vec<[f32; 2]> = (0..=n)
+                    .map(|i| {
+                        let t = i as f32 / n as f32 * std::f32::consts::TAU;
+                        [c[0] + rx * t.cos(), c[1] + ry * t.sin()]
+                    })
+                    .collect();
+                self.stamp_path(&path, &brush)
+            }
+        }
+    }
+
+    fn stamp_path(&mut self, path: &[[f32; 2]], brush: &Brush) -> Option<Rect> {
+        let mut walk = Walk {
+            last: None,
+            since: 0.0,
+        };
+        let mut stamped = None;
+        for &p in path {
+            stamped = union(stamped, self.walk_to(&mut walk, p, brush));
+        }
+        stamped
+    }
+
+    fn cover_box(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> Option<Rect> {
+        let x0 = x0.floor().max(0.0) as u32;
+        let y0 = y0.floor().max(0.0) as u32;
+        let x1 = (x1.ceil().max(0.0) as u32).min(self.w);
+        let y1 = (y1.ceil().max(0.0) as u32).min(self.h);
+        (x0 < x1 && y0 < y1).then_some([x0, y0, x1, y1])
+    }
+
+    fn fill_with(&mut self, rect: Option<Rect>, cov: impl Fn(f32, f32) -> f32) -> Option<Rect> {
+        let [x0, y0, x1, y1] = rect?;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let c = cov(x as f32 + 0.5, y as f32 + 0.5).clamp(0.0, 1.0);
+                let m = (c * 255.0 + 0.5) as u8;
+                let i = (y * self.w + x) as usize;
+                self.mask[i] = self.mask[i].max(m);
+            }
+        }
+        rect
+    }
+
+    fn fill_rect(&mut self, a: [f32; 2], b: [f32; 2]) -> Option<Rect> {
+        let (l, r) = (a[0].min(b[0]), a[0].max(b[0]));
+        let (t, bt) = (a[1].min(b[1]), a[1].max(b[1]));
+        let rect = self.cover_box(l, t, r, bt);
+        self.fill_with(rect, |px, py| {
+            let cx = (px + 0.5).min(r) - (px - 0.5).max(l);
+            let cy = (py + 0.5).min(bt) - (py - 0.5).max(t);
+            cx.max(0.0) * cy.max(0.0)
+        })
+    }
+
+    fn fill_ellipse(&mut self, a: [f32; 2], b: [f32; 2]) -> Option<Rect> {
+        let c = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+        let (rx, ry) = (((b[0] - a[0]) * 0.5).abs(), ((b[1] - a[1]) * 0.5).abs());
+        if rx < 0.25 || ry < 0.25 {
+            return None;
+        }
+        let rect = self.cover_box(
+            c[0] - rx - 1.0,
+            c[1] - ry - 1.0,
+            c[0] + rx + 1.0,
+            c[1] + ry + 1.0,
+        );
+        self.fill_with(rect, |px, py| {
+            let (nx, ny) = ((px - c[0]) / rx, (py - c[1]) / ry);
+            let k = nx.hypot(ny);
+            let grad = (nx / rx).hypot(ny / ry);
+            if grad <= 0.0 {
+                return 1.0;
+            }
+            0.5 - (k - 1.0) * k / grad
+        })
+    }
+
+    fn fill_triangle(&mut self, p0: [f32; 2], p1: [f32; 2], p2: [f32; 2]) -> Option<Rect> {
+        let xs = [p0[0], p1[0], p2[0]];
+        let ys = [p0[1], p1[1], p2[1]];
+        let min = |v: [f32; 3]| v[0].min(v[1]).min(v[2]);
+        let max = |v: [f32; 3]| v[0].max(v[1]).max(v[2]);
+        let rect = self.cover_box(min(xs) - 1.0, min(ys) - 1.0, max(xs) + 1.0, max(ys) + 1.0);
+        let area = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]);
+        if area == 0.0 {
+            return None;
+        }
+        let sign = area.signum();
+        let edges = [(p0, p1), (p1, p2), (p2, p0)];
+        self.fill_with(rect, |px, py| {
+            let inside = edges
+                .iter()
+                .map(|(a, b)| {
+                    let (ex, ey) = (b[0] - a[0], b[1] - a[1]);
+                    let len = ex.hypot(ey).max(1e-6);
+                    sign * (ex * (py - a[1]) - ey * (px - a[0])) / len
+                })
+                .fold(f32::INFINITY, f32::min);
+            inside + 0.5
+        })
     }
 
     fn extend_active(&mut self, s: &Stroke) -> Option<Rect> {
@@ -265,36 +437,42 @@ impl DrawingLayerCache {
         let mut stamped: Option<Rect> = None;
         for p in &s.points[from..] {
             let p = [p[0] * self.w as f32, p[1] * self.h as f32];
-            match act.walk.last {
-                None => {
-                    stamped = union(stamped, self.stamp_dab(p, &brush));
-                    act.walk.since = 0.0;
+            stamped = union(stamped, self.walk_to(&mut act.walk, p, &brush));
+        }
+        stamped
+    }
+
+    fn walk_to(&mut self, walk: &mut Walk, p: [f32; 2], brush: &Brush) -> Option<Rect> {
+        let mut stamped = None;
+        match walk.last {
+            None => {
+                stamped = self.stamp_dab(p, brush);
+                walk.since = 0.0;
+            }
+            Some(a) => {
+                let dx = p[0] - a[0];
+                let dy = p[1] - a[1];
+                let len = (dx * dx + dy * dy).sqrt();
+                if len <= 0.0 {
+                    return None;
                 }
-                Some(a) => {
-                    let dx = p[0] - a[0];
-                    let dy = p[1] - a[1];
-                    let len = (dx * dx + dy * dy).sqrt();
-                    if len <= 0.0 {
-                        continue;
+                let offset = brush.spacing - walk.since;
+                if offset <= len {
+                    let mut t = offset;
+                    let mut last_t = 0.0;
+                    while t <= len {
+                        let q = [a[0] + dx * t / len, a[1] + dy * t / len];
+                        stamped = union(stamped, self.stamp_dab(q, brush));
+                        last_t = t;
+                        t += brush.spacing;
                     }
-                    let offset = brush.spacing - act.walk.since;
-                    if offset <= len {
-                        let mut t = offset;
-                        let mut last_t = 0.0;
-                        while t <= len {
-                            let q = [a[0] + dx * t / len, a[1] + dy * t / len];
-                            stamped = union(stamped, self.stamp_dab(q, &brush));
-                            last_t = t;
-                            t += brush.spacing;
-                        }
-                        act.walk.since = len - last_t;
-                    } else {
-                        act.walk.since += len;
-                    }
+                    walk.since = len - last_t;
+                } else {
+                    walk.since += len;
                 }
             }
-            act.walk.last = Some(p);
         }
+        walk.last = Some(p);
         stamped
     }
 
@@ -465,6 +643,8 @@ mod tests {
 
     fn stroke(points: Vec<[f32; 2]>, size: f32, opacity: f32, color: [f32; 3]) -> Stroke {
         Stroke {
+            shape: Default::default(),
+            fill: false,
             erase: false,
             points,
             size,
@@ -574,6 +754,8 @@ mod tests {
 
         let mut cache = DrawingLayerCache::new(300, 200);
         let mut d = Drawing {
+            shape: Default::default(),
+            fill: false,
             opacity: 0.6,
             size: 14.0,
             hardness: 0.5,
@@ -587,6 +769,8 @@ mod tests {
             (&pts_a, [0.1, 0.1, 0.8], false),
         ] {
             d.strokes.push(Stroke {
+                shape: Default::default(),
+                fill: false,
                 erase,
                 points: vec![pts[0]],
                 size: d.size,
@@ -666,5 +850,113 @@ mod tests {
 
         let fresh = DrawingRaster::build(&d, 200, 200).expect("raster");
         assert_eq!(cache.layer_data(), &fresh.data[..]);
+    }
+
+    fn shape(kind: Shape, fill: bool, a: [f32; 2], b: [f32; 2]) -> Stroke {
+        Stroke {
+            shape: kind,
+            fill,
+            hardness: 1.0,
+            ..stroke(vec![a, b], 4.0, 1.0, [0.0, 0.0, 1.0])
+        }
+    }
+
+    fn alpha_at(strokes: Vec<Stroke>, x: f32, y: f32) -> f32 {
+        let d = Drawing {
+            strokes,
+            ..Drawing::default()
+        };
+        let r = DrawingRaster::build(&d, 100, 100).unwrap();
+        r.view().sample(x, y).map_or(0.0, |c| c[3])
+    }
+
+    #[test]
+    fn a_filled_rect_covers_its_inside_with_soft_edges() {
+        let r = || vec![shape(Shape::Rect, true, [0.2, 0.3], [0.605, 0.7])];
+        assert_eq!(alpha_at(r(), 40.5, 50.5), 1.0);
+        assert_eq!(alpha_at(r(), 10.5, 50.5), 0.0);
+        assert_eq!(alpha_at(r(), 40.5, 80.5), 0.0);
+        let edge = alpha_at(r(), 60.5, 50.5);
+        assert!((edge - 0.5).abs() < 0.02, "a half-covered pixel got {edge}");
+    }
+
+    #[test]
+    fn an_outlined_rect_and_ellipse_leave_their_middle_clear() {
+        for kind in [Shape::Rect, Shape::Ellipse] {
+            let s = || vec![shape(kind, false, [0.2, 0.2], [0.8, 0.8])];
+            assert_eq!(alpha_at(s(), 50.5, 50.5), 0.0, "{kind:?} filled its middle");
+            let left = alpha_at(s(), 20.5, 50.5);
+            assert!(left > 0.9, "{kind:?} outline missing on the left: {left}");
+        }
+        let ring = || vec![shape(Shape::Ellipse, false, [0.2, 0.2], [0.8, 0.8])];
+        assert_eq!(
+            alpha_at(ring(), 22.5, 22.5),
+            0.0,
+            "an ellipse reached its corner"
+        );
+    }
+
+    #[test]
+    fn a_filled_ellipse_is_round() {
+        let e = || vec![shape(Shape::Ellipse, true, [0.2, 0.2], [0.8, 0.8])];
+        assert_eq!(alpha_at(e(), 50.5, 50.5), 1.0);
+        assert_eq!(alpha_at(e(), 50.5, 21.5), 1.0);
+        assert_eq!(
+            alpha_at(e(), 23.5, 23.5),
+            0.0,
+            "the corner of its box got paint"
+        );
+        let edge = alpha_at(e(), 50.5, 20.0);
+        assert!(edge > 0.2 && edge < 0.8, "no soft edge: {edge}");
+    }
+
+    #[test]
+    fn an_arrow_has_a_head_wider_than_its_shaft() {
+        let a = || vec![shape(Shape::Arrow, false, [0.1, 0.5], [0.9, 0.5])];
+        assert!(alpha_at(a(), 30.5, 50.5) > 0.9, "no shaft");
+        assert_eq!(alpha_at(a(), 30.5, 56.5), 0.0, "the shaft is too wide");
+        assert!(alpha_at(a(), 80.5, 53.5) > 0.9, "no head beside the tip");
+        assert!(
+            alpha_at(a(), 86.5, 50.5) > 0.9,
+            "the head stops short of the tip"
+        );
+        assert_eq!(
+            alpha_at(a(), 92.5, 50.5),
+            0.0,
+            "the head overshoots the tip"
+        );
+    }
+
+    #[test]
+    fn a_line_is_a_straight_stroke_between_its_ends() {
+        let l = || vec![shape(Shape::Line, true, [0.1, 0.1], [0.9, 0.9])];
+        assert!(alpha_at(l(), 50.5, 50.5) > 0.9);
+        assert_eq!(
+            alpha_at(l(), 30.5, 70.5),
+            0.0,
+            "a filled line filled something"
+        );
+    }
+
+    #[test]
+    fn dragging_a_shape_redraws_only_its_box_and_matches_a_fresh_build() {
+        let under = stroke(vec![[0.1, 0.5], [0.9, 0.5]], 10.0, 1.0, [1.0, 0.0, 0.0]);
+        let mut d = Drawing {
+            strokes: vec![under, shape(Shape::Rect, true, [0.3, 0.3], [0.3, 0.3])],
+            ..Drawing::default()
+        };
+        let mut cache = DrawingLayerCache::new(200, 200);
+        cache.sync(&d);
+        for end in [[0.7, 0.7], [0.5, 0.45], [0.35, 0.6]] {
+            d.strokes[1].points[1] = end;
+            let dirty = cache.sync(&d).expect("the drag changed nothing");
+            assert_ne!(dirty, [0, 0, 200, 200], "moving a shape rebuilt the layer");
+            let fresh = DrawingRaster::build(&d, 200, 200).unwrap();
+            assert_eq!(
+                cache.layer_data(),
+                &fresh.data[..],
+                "after dragging to {end:?}"
+            );
+        }
     }
 }

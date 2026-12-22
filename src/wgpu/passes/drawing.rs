@@ -267,6 +267,8 @@ mod tests {
         let drawing = crate::modifiers::kinds::Drawing {
             strokes: vec![
                 Stroke {
+                    shape: Default::default(),
+                    fill: false,
                     erase: false,
                     points: vec![[0.15, 0.3], [0.85, 0.6]],
                     size: 10.0,
@@ -275,12 +277,34 @@ mod tests {
                     color: [1.0, 0.1, 0.2],
                 },
                 Stroke {
+                    shape: Default::default(),
+                    fill: false,
                     erase: true,
                     points: vec![[0.5, 0.1], [0.5, 0.9]],
                     size: 6.0,
                     hardness: 1.0,
                     opacity: 0.6,
                     color: [0.1, 0.9, 0.3],
+                },
+                Stroke {
+                    shape: crate::modifiers::kinds::Shape::Ellipse,
+                    fill: true,
+                    erase: false,
+                    points: vec![[0.6, 0.55], [0.95, 0.95]],
+                    size: 4.0,
+                    hardness: 1.0,
+                    opacity: 0.8,
+                    color: [0.2, 0.3, 1.0],
+                },
+                Stroke {
+                    shape: crate::modifiers::kinds::Shape::Arrow,
+                    fill: false,
+                    erase: false,
+                    points: vec![[0.05, 0.9], [0.4, 0.15]],
+                    size: 3.0,
+                    hardness: 0.8,
+                    opacity: 1.0,
+                    color: [1.0, 1.0, 0.0],
                 },
             ],
             ..Default::default()

@@ -45,6 +45,7 @@ pub enum Action {
     BrushSizeUp,
     BrushSizeDown,
     ToolErase,
+    ToolShape,
     TogglePlayback,
     FrameFirst,
     FrameLast,
@@ -120,6 +121,7 @@ impl Action {
             Self::BrushSizeUp => "Brush size up".into(),
             Self::BrushSizeDown => "Brush size down".into(),
             Self::ToolErase => "Eraser tool".into(),
+            Self::ToolShape => "Shape tool".into(),
             Self::TogglePlayback => "Toggle playback".into(),
             Self::FrameFirst => "First frame".into(),
             Self::FrameLast => "Last frame".into(),
@@ -167,6 +169,9 @@ impl Action {
             Self::BrushSizeUp => "Increase the draw tool brush size",
             Self::BrushSizeDown => "Decrease the draw tool brush size",
             Self::ToolErase => "Switch to the eraser, which rubs out drawing strokes",
+            Self::ToolShape => {
+                "Switch to the shape tool for rectangles, ellipses, lines and arrows"
+            }
             Self::TogglePlayback => "Pause or resume animation playback",
             Self::FrameFirst => "Jump to the first frame",
             Self::FrameLast => "Jump to the last frame",
@@ -225,6 +230,7 @@ impl Action {
             | Self::BrushSizeUp
             | Self::BrushSizeDown
             | Self::ToolErase
+            | Self::ToolShape
             | Self::Undo
             | Self::Redo => KeyCategory::Tools,
             Self::TogglePlayback
@@ -284,6 +290,7 @@ impl Action {
             Action::BrushSizeUp,
             Action::BrushSizeDown,
             Action::ToolErase,
+            Action::ToolShape,
             Action::Undo,
             Action::Redo,
             Action::TogglePlayback,
@@ -625,6 +632,7 @@ impl Default for Keymap {
         m.insert(Action::BrushSizeUp, n(key::Code::BracketRight));
         m.insert(Action::BrushSizeDown, n(key::Code::BracketLeft));
         m.insert(Action::ToolErase, n(key::Code::KeyX));
+        m.insert(Action::ToolShape, n(key::Code::KeyU));
         m.insert(Action::TogglePlayback, n(key::Code::Space));
         m.insert(Action::FrameFirst, n(key::Code::Home));
         m.insert(Action::FrameLast, n(key::Code::End));
@@ -730,6 +738,7 @@ pub(crate) struct KeymapFile {
     pub brush_size_up: Option<String>,
     pub brush_size_down: Option<String>,
     pub tool_erase: Option<String>,
+    pub tool_shape: Option<String>,
     pub toggle_playback: Option<String>,
     pub frame_first: Option<String>,
     pub frame_last: Option<String>,
@@ -793,6 +802,7 @@ impl From<&Keymap> for KeymapFile {
             brush_size_up: bind(Action::BrushSizeUp),
             brush_size_down: bind(Action::BrushSizeDown),
             tool_erase: bind(Action::ToolErase),
+            tool_shape: bind(Action::ToolShape),
             toggle_playback: bind(Action::TogglePlayback),
             frame_first: bind(Action::FrameFirst),
             frame_last: bind(Action::FrameLast),
@@ -851,6 +861,7 @@ impl From<KeymapFile> for Keymap {
             (f.brush_size_up, Action::BrushSizeUp),
             (f.brush_size_down, Action::BrushSizeDown),
             (f.tool_erase, Action::ToolErase),
+            (f.tool_shape, Action::ToolShape),
             (f.toggle_playback, Action::TogglePlayback),
             (f.frame_first, Action::FrameFirst),
             (f.frame_last, Action::FrameLast),
