@@ -123,6 +123,8 @@ pub struct Gallery {
 
 impl Gallery {
     pub fn new(file_path: &Path) -> Self {
+        let absolute = std::path::absolute(file_path).unwrap_or_else(|_| file_path.to_path_buf());
+        let file_path = absolute.as_path();
         let parent: &Path = match file_path.parent() {
             Some(p) => p,
             None => return Self::default(),
@@ -150,7 +152,13 @@ impl Gallery {
 
         paths.sort_unstable();
 
-        let index = paths.iter().position(|p| p == file_path).unwrap_or(0);
+        let index = match paths.binary_search_by(|p| p.as_path().cmp(file_path)) {
+            Ok(index) => index,
+            Err(index) => {
+                paths.insert(index, file_path.to_path_buf());
+                index
+            }
+        };
 
         let file_size = std::fs::metadata(file_path).ok().map(|m| m.len());
         Self {
@@ -174,6 +182,7 @@ impl Gallery {
     }
 
     pub fn set(&mut self, file_path: PathBuf) -> Option<&PathBuf> {
+        let file_path = std::path::absolute(&file_path).unwrap_or(file_path);
         if let Some(index) = self.paths.iter().position(|p| p == &file_path) {
             self.index = index;
         } else {
@@ -320,5 +329,32 @@ mod tests {
             "z_link.jpg"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn opening_an_unlisted_file_lands_on_it_not_the_first_file() {
+        let dir = fixture("unlisted");
+        std::fs::write(dir.join("a.jpg"), b"x").unwrap();
+        std::fs::write(dir.join("c.jpg"), b"x").unwrap();
+        std::fs::write(dir.join("b.unknown"), b"x").unwrap();
+
+        let gallery = Gallery::new(&dir.join("b.unknown"));
+        assert_eq!(names(&gallery), vec!["a.jpg", "b.unknown", "c.jpg"]);
+        assert_eq!(gallery.current(), Some(&dir.join("b.unknown")));
+
+        let mut gallery = Gallery::new(&dir.join("c.jpg"));
+        assert_eq!(
+            gallery.set(dir.join("b.unknown")),
+            Some(&dir.join("b.unknown"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bare_file_name_is_resolved_against_the_working_directory() {
+        let gallery = Gallery::new(Path::new("Cargo.toml"));
+        let current = gallery.current().expect("the opened file is listed");
+        assert!(current.is_absolute(), "{current:?}");
+        assert_eq!(current.file_name().unwrap(), "Cargo.toml");
     }
 }
