@@ -63,6 +63,26 @@ pub struct ViewerCtx<'a> {
     pub video_panel: Option<info_panel::VideoPanel<'a>>,
 }
 
+type TextLayers<'a> = (Option<(usize, &'a Text)>, Vec<(usize, Text)>);
+
+fn text_layers(modifiers: &[Modifier], active: Option<usize>) -> TextLayers<'_> {
+    use crate::modifiers::ModifierKind;
+    fn text(m: &Modifier) -> Option<&Text> {
+        match &m.kind {
+            ModifierKind::Text(t) if m.enabled => Some(t),
+            _ => None,
+        }
+    }
+    let active = active.and_then(|i| Some((i, text(modifiers.get(i)?)?)));
+    let others = modifiers
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| Some(*i) != active.map(|(a, _)| a))
+        .filter_map(|(i, m)| Some((i, text(m)?.clone())))
+        .collect();
+    (active, others)
+}
+
 fn vertical_hairline<'a>() -> Element<'a, Message> {
     container(Space::new())
         .width(Length::Fixed(HAIRLINE))
@@ -126,26 +146,7 @@ pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
     }
 
     if ctx.selected_tool == &Tool::Text && ctx.loading.is_none() {
-        use crate::modifiers::ModifierKind;
-        let active = ctx
-            .active_modifier
-            .and_then(|idx| match ctx.modifiers.get(idx) {
-                Some(m) => match &m.kind {
-                    ModifierKind::Text(t) => Some((idx, t)),
-                    _ => None,
-                },
-                None => None,
-            });
-        let active_idx = active.map(|(i, _)| i);
-        let others: Vec<(usize, Text)> = ctx
-            .modifiers
-            .iter()
-            .enumerate()
-            .filter_map(|(i, m)| match &m.kind {
-                ModifierKind::Text(t) if Some(i) != active_idx => Some((i, t.clone())),
-                _ => None,
-            })
-            .collect();
+        let (active, others) = text_layers(ctx.modifiers, ctx.active_modifier);
         if active.is_some() || !others.is_empty() {
             layers.push(TextOverlay::new(ctx.program.clone(), active, others).into());
         }
@@ -250,4 +251,29 @@ pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
         ));
     }
     content.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modifiers::ModifierKind;
+
+    #[test]
+    fn the_text_tool_offers_only_enabled_text_layers() {
+        let layer = |enabled: bool| {
+            let mut m = Modifier::new(ModifierKind::Text(Text::default()));
+            m.enabled = enabled;
+            m
+        };
+        let stack = [layer(true), layer(false), layer(true)];
+
+        let (active, others) = text_layers(&stack, Some(1));
+        assert!(
+            active.is_none(),
+            "a disabled layer was made the active box, so typing edits text \
+             the user cannot see"
+        );
+        let offered: Vec<usize> = others.iter().map(|(i, _)| *i).collect();
+        assert_eq!(offered, [0, 2], "a disabled layer is still clickable");
+    }
 }
