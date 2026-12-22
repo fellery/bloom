@@ -275,7 +275,9 @@ impl App {
                         return tasks::load_media(p, self.load_generation);
                     }
                     self.loading = None;
-                    self.apply_media(media);
+                    if let Err(e) = self.apply_media(media) {
+                        return Task::done(Message::Notify(Notification::error(e)));
+                    }
                     if self.config.remember_last {
                         self.config.last_media = self.gallery.current().cloned();
                         self.config_dirty = true;
@@ -285,7 +287,9 @@ impl App {
             }
             Message::ClipboardLoaded(media) => {
                 self.loading = None;
-                self.apply_media(media);
+                if let Err(e) = self.apply_media(media) {
+                    return Task::done(Message::Notify(Notification::error(e)));
+                }
                 return self.maybe_request_histogram();
             }
             Message::Transport(msg) => {
@@ -308,6 +312,7 @@ impl App {
                         return Task::batch([notify, tasks::load_media(p, self.load_generation)]);
                     }
                     self.loading = None;
+                    self.clear_media();
                 }
                 return notify;
             }
@@ -604,7 +609,14 @@ impl App {
             .unwrap_or_else(|| format!("export.{ext}"))
     }
 
-    fn apply_media(&mut self, media: MediaData) {
+    fn clear_media(&mut self) {
+        self.histogram = None;
+        self.histogram_inflight = None;
+        self.transport.clear_video();
+        self.program.clear_media();
+    }
+
+    fn apply_media(&mut self, media: MediaData) -> Result<(), String> {
         self.histogram = None;
         self.histogram_inflight = None;
         self.transport.clear_video();
@@ -612,11 +624,17 @@ impl App {
             MediaData::Image(data) => self.program.set_image(*data),
             MediaData::Animation(anim) => self.program.set_animation(anim),
             #[cfg(feature = "av")]
-            MediaData::Video(info) => self.transport.attach_video(*info, &mut self.program),
+            MediaData::Video(info) => {
+                if let Err(e) = self.transport.attach_video(*info, &mut self.program) {
+                    self.clear_media();
+                    return Err(e);
+                }
+            }
         }
         self.transport
             .on_media_applied(self.config.autoplay, &mut self.program);
         self.program.fit();
+        Ok(())
     }
 
     fn handle_event(&mut self, event: Event) -> Task<Message> {
@@ -879,5 +897,57 @@ fn checker_uniforms_from_theme(theme: &Theme) -> CheckerboardUniforms {
         color_b: to_arr(p.background.base.color),
         tile_size: 12.0,
         _pad: [0.0; 3],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wgpu::media::image_data::ImageData;
+
+    fn app() -> App {
+        App::from_config(Config::default())
+    }
+
+    fn image(width: u32, height: u32) -> MediaData {
+        MediaData::Image(Box::new(ImageData::new(
+            vec![200; (width * height * 4) as usize],
+            width,
+            height,
+        )))
+    }
+
+    fn folder(name: &str, files: &[&str]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bloom-app-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in files {
+            std::fs::write(dir.join(file), b"x").unwrap();
+        }
+        dir
+    }
+
+    fn open(app: &mut App, path: PathBuf, media: MediaData) {
+        let _ = app.update(Message::MediaSelected(path));
+        let _ = app.update(Message::MediaLoaded(app.load_generation, media));
+    }
+
+    #[test]
+    fn a_failed_load_does_not_leave_the_previous_image_half_released() {
+        let dir = folder("failed", &["a.png", "b.png"]);
+        let mut app = app();
+        open(&mut app, dir.join("a.png"), image(4, 4));
+        assert!(app.program.current_image().is_some());
+
+        let _ = app.update(Message::Next);
+        let _ = app.update(Message::MediaSelected(dir.join("b.png")));
+        let _ = app.update(Message::MediaFailed(app.load_generation, "corrupt".into()));
+
+        assert!(app.loading.is_none());
+        assert!(
+            app.program.current_image().is_none(),
+            "a.png is still described while its pixels are gone and b.png is in the title"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -257,6 +257,9 @@ fn theme_from_str(s: &str) -> Theme {
 }
 
 fn config_path() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
     dirs::config_dir().map(|d| d.join("bloom").join("config.toml"))
 }
 

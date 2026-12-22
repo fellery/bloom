@@ -73,16 +73,17 @@ impl TransportState {
     }
 
     #[cfg(feature = "av")]
-    pub fn attach_video(&mut self, info: VideoInfo, program: &mut ViewProgram) {
-        match VideoState::new(info) {
-            Ok(state) => {
-                state.set_volume(if self.muted { 0.0 } else { self.volume });
-                program.set_video_frame(std::sync::Arc::clone(&state.current), true);
-                program.set_base_rotation(state.rotation());
-                self.video = Some(state);
-            }
-            Err(e) => eprintln!("video load failed: {e}"),
-        }
+    pub fn attach_video(
+        &mut self,
+        info: VideoInfo,
+        program: &mut ViewProgram,
+    ) -> Result<(), String> {
+        let state = VideoState::new(info).map_err(|e| format!("Video failed to open: {e}"))?;
+        state.set_volume(if self.muted { 0.0 } else { self.volume });
+        program.set_video_frame(std::sync::Arc::clone(&state.current), true);
+        program.set_base_rotation(state.rotation());
+        self.video = Some(state);
+        Ok(())
     }
 
     pub fn on_media_applied(&mut self, autoplay: bool, program: &mut ViewProgram) {

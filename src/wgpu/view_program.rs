@@ -1310,6 +1310,14 @@ impl ViewProgram {
         }
     }
 
+    pub fn clear_media(&mut self) {
+        self.release_image_pixels();
+        self.image = None;
+        self.animation = None;
+        self.cursor_image_pos = None;
+        self.panning = false;
+    }
+
     pub fn release_image_pixels(&self) {
         if let Some(image) = &self.image {
             image.release_pixels();
