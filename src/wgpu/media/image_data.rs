@@ -734,13 +734,25 @@ impl ImageData {
         let mut canvas = vec![0u8; width as usize * height as usize * 4];
 
         for layer in xcf.layers.iter().rev() {
+            let placement = XcfPlacement::of(&layer.properties);
+            if !placement.visible || placement.opacity == 0 {
+                continue;
+            }
             let (lw, lh): (u32, u32) = layer.dimensions();
             let buf = layer.raw_rgba_buffer();
-            for py in 0..lh.min(height) {
-                for px in 0..lw.min(width) {
+            for py in 0..lh {
+                let y = py as i64 + placement.y as i64;
+                if !(0..height as i64).contains(&y) {
+                    continue;
+                }
+                for px in 0..lw {
+                    let x = px as i64 + placement.x as i64;
+                    if !(0..width as i64).contains(&x) {
+                        continue;
+                    }
                     let src = buf[py as usize * lw as usize + px as usize].0;
-                    let dst = (py as usize * width as usize + px as usize) * 4;
-                    let sa = src[3] as u32;
+                    let dst = (y as usize * width as usize + x as usize) * 4;
+                    let sa = (src[3] as u32 * placement.opacity + 127) / 255;
                     let da = canvas[dst + 3] as u32;
                     let out_a = sa + da * (255 - sa) / 255;
                     for c in 0..3 {
@@ -957,6 +969,50 @@ fn raw_orientation(o: rawler::decoders::Orientation) -> Option<image::metadata::
         R::Rotate270 => 8,
     };
     image::metadata::Orientation::from_exif(exif)
+}
+
+struct XcfPlacement {
+    x: i32,
+    y: i32,
+    visible: bool,
+    opacity: u32,
+}
+
+impl XcfPlacement {
+    fn of(properties: &[xcf_rs::data::property::Property]) -> Self {
+        use xcf_rs::data::property::{PropertyIdentifier as Id, PropertyPayload};
+        let mut placement = Self {
+            x: 0,
+            y: 0,
+            visible: true,
+            opacity: 255,
+        };
+        let mut float_opacity = None;
+        for prop in properties {
+            let PropertyPayload::Unknown(bytes) = &prop.payload else {
+                continue;
+            };
+            let word = |i: usize| {
+                bytes
+                    .get(i * 4..i * 4 + 4)
+                    .map(|b| [b[0], b[1], b[2], b[3]])
+            };
+            match (prop.kind, word(0)) {
+                (Id::PropOffsets, Some(x)) => {
+                    placement.x = i32::from_be_bytes(x);
+                    placement.y = word(1).map_or(0, i32::from_be_bytes);
+                }
+                (Id::PropVisible, Some(v)) => placement.visible = u32::from_be_bytes(v) != 0,
+                (Id::PropOpacity, Some(v)) => placement.opacity = u32::from_be_bytes(v).min(255),
+                (Id::PropFloatOpacity, Some(v)) => float_opacity = Some(f32::from_be_bytes(v)),
+                _ => {}
+            }
+        }
+        if let Some(f) = float_opacity.filter(|f| f.is_finite()) {
+            placement.opacity = (f.clamp(0.0, 1.0) * 255.0).round() as u32;
+        }
+        placement
+    }
 }
 
 fn ghostscript(bin: &str) -> std::process::Command {
@@ -1371,5 +1427,113 @@ mod tests {
         let err = ImageData::load_ktx2(&path).expect_err("BasisLZ is not decodable");
         let _ = std::fs::remove_file(&path);
         assert!(err.to_string().contains("BasisLZ"), "{err}");
+    }
+
+    fn xcf_layer(
+        name: &str,
+        (width, height): (u32, u32),
+        rgba: [u8; 4],
+        props: Vec<(
+            xcf_rs::data::property::PropertyIdentifier,
+            xcf_rs::data::property::PropertyPayload,
+        )>,
+    ) -> xcf_rs::data::layer::Layer {
+        use xcf_rs::data::pixeldata::PixelData;
+        use xcf_rs::data::property::Property;
+        use xcf_rs::data::rgba::RgbaPixel;
+        use xcf_rs::{LayerColorType, LayerColorValue};
+        let [r, g, b, a] = rgba;
+        xcf_rs::data::layer::Layer {
+            width,
+            height,
+            kind: LayerColorType {
+                kind: LayerColorValue::Rgb,
+                alpha: true,
+            },
+            name: name.to_string(),
+            pixels: PixelData {
+                width,
+                height,
+                pixels: vec![RgbaPixel::new(r, g, b, a); (width * height) as usize],
+            },
+            properties: props
+                .into_iter()
+                .map(|(kind, payload)| Property {
+                    kind,
+                    length: if matches!(
+                        payload,
+                        xcf_rs::data::property::PropertyPayload::OffsetsLayer(..)
+                    ) {
+                        8
+                    } else {
+                        4
+                    },
+                    payload,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn xcf_layers_honor_offset_visibility_and_opacity() {
+        use xcf_rs::create::XcfCreator;
+        use xcf_rs::data::color::ColorType;
+        use xcf_rs::data::property::{PropertyIdentifier as Id, PropertyPayload as P};
+        use xcf_rs::data::rgba::RgbaPixel;
+        let hidden = xcf_layer(
+            "hidden",
+            (4, 2),
+            [0, 255, 0, 255],
+            vec![(Id::PropVisible, P::LinkedLayer(0))],
+        );
+        let half = xcf_layer(
+            "half",
+            (1, 2),
+            [0, 0, 255, 255],
+            vec![
+                (Id::PropVisible, P::LinkedLayer(1)),
+                (
+                    Id::PropOpacity,
+                    P::OpacityLayer(RgbaPixel::new(0, 0, 0, 128)),
+                ),
+                (Id::PropOffsets, P::OffsetsLayer(1, 0)),
+            ],
+        );
+        let moved = xcf_layer(
+            "moved",
+            (2, 2),
+            [0, 0, 255, 255],
+            vec![
+                (Id::PropVisible, P::LinkedLayer(1)),
+                (Id::PropOffsets, P::OffsetsLayer(2, 0)),
+            ],
+        );
+        let base = xcf_layer(
+            "base",
+            (4, 2),
+            [255, 0, 0, 255],
+            vec![(Id::PropVisible, P::LinkedLayer(1))],
+        );
+        let mut xcf = XcfCreator::new(11, 4, 2, ColorType::Rgb);
+        xcf.add_properties(&vec![]);
+        xcf.add_layers(&vec![hidden, half, moved, base]);
+        let path = std::env::temp_dir().join("bloom_layers.xcf");
+        xcf.save(&path).unwrap();
+        let img = ImageData::load_xcf(&path);
+        let _ = std::fs::remove_file(&path);
+        let px = img.expect("load").pixels_snapshot();
+        let at = |x: usize| [px[x * 4], px[x * 4 + 1], px[x * 4 + 2], px[x * 4 + 3]];
+        assert_eq!(
+            at(0),
+            [255, 0, 0, 255],
+            "the hidden layer must not cover the base"
+        );
+        assert!(
+            at(1)[0].abs_diff(127) <= 2 && at(1)[2].abs_diff(128) <= 2,
+            "half-opacity blue over red is purple, not {:?}",
+            at(1)
+        );
+        assert_eq!(at(2), [0, 0, 255, 255], "the offset layer starts at x = 2");
+        assert_eq!(at(3), [0, 0, 255, 255]);
     }
 }
