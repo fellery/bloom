@@ -106,11 +106,13 @@ impl Animation {
             return None;
         }
 
+        let start = self.current;
         loop {
             let next = (self.current + 1) % self.frames.len();
             if next == 0 && !self.looping {
                 self.ended = true;
-                return None;
+                return (self.current != start)
+                    .then(|| Arc::clone(&self.frames[self.current].data));
             }
             self.current_timestamp += self.frames[self.current].delay;
             self.current = next;
@@ -124,5 +126,43 @@ impl Animation {
         }
 
         Some(Arc::clone(&self.frames[self.current].data))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clip(frames: u8) -> Animation {
+        let frames = (0..frames)
+            .map(|i| Frame {
+                data: Arc::new(ImageData::new(vec![i, 0, 0, 255], 1, 1)),
+                delay: Duration::from_millis(10),
+            })
+            .collect();
+        let mut anim = Animation::new(frames).unwrap();
+        anim.set_looping(false);
+        anim
+    }
+
+    #[test]
+    fn a_late_tick_that_runs_into_the_end_still_shows_the_last_frame() {
+        let mut anim = clip(3);
+        let late = anim.deadline + Duration::from_millis(25);
+        let shown = anim.tick(late).expect("the tick moved to the last frame");
+        assert_eq!(shown.pixels_snapshot()[0], 2);
+        assert!(anim.ended());
+        assert!(anim.tick(late + Duration::from_secs(1)).is_none());
+    }
+
+    #[test]
+    fn a_tick_at_the_last_frame_ends_without_a_new_frame() {
+        let mut anim = clip(2);
+        let first = anim.deadline;
+        assert_eq!(anim.tick(first).unwrap().pixels_snapshot()[0], 1);
+        assert!(!anim.ended());
+        assert!(anim.tick(anim.deadline).is_none());
+        assert!(anim.ended());
+        assert_eq!(anim.current_index(), 1);
     }
 }
