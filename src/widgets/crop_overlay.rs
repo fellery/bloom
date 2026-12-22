@@ -5,7 +5,12 @@
 //! than converting the rect out of it.
 //!
 //! Handles have a grab margin larger than their drawn size, since a corner
-//! that is only clickable on its exact pixels is unusable at low zoom.
+//! that is only clickable on its exact pixels is unusable at low zoom. The
+//! margin shrinks with the rect on screen, or a small crop would be all
+//! handles and could never be moved.
+//!
+//! Moving clamps the translation, not the edges. Clamping each edge on its own
+//! made a crop pushed into the image border lose width instead of stopping.
 
 use glam::{Vec2, vec2};
 use iced::advanced::Renderer as _;
@@ -164,8 +169,9 @@ impl CropOverlay {
             (Handle::BC, mx, br.y),
             (Handle::BR, br.x, br.y),
         ];
+        let reach = HANDLE_HIT.min((br - tl).abs().min_element() / 3.0);
         for (h, hx, hy) in candidates {
-            if (local - vec2(hx, hy)).length() <= HANDLE_HIT {
+            if (local - vec2(hx, hy)).length() <= reach {
                 return Self::remap_handle(h, self.program.rotation());
             }
         }
@@ -215,7 +221,9 @@ impl CropOverlay {
 
         match handle {
             Handle::Inside => {
-                return clamp_rect(sx + d.x, sy + d.y, sw, sh, img_w, img_h);
+                let nx = (sx + d.x).round().clamp(0.0, (img_w - sw).max(0.0));
+                let ny = (sy + d.y).round().clamp(0.0, (img_h - sh).max(0.0));
+                return [nx, ny, sw, sh];
             }
             Handle::Outside => {
                 let start_px = start_uv * img;
@@ -624,5 +632,70 @@ impl Widget<Message, Theme, Renderer> for CropOverlay {
 impl<'a> From<CropOverlay> for Element<'a, Message> {
     fn from(overlay: CropOverlay) -> Self {
         Element::new(overlay)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wgpu::media::image_data::ImageData;
+
+    const W: f32 = 400.0;
+    const H: f32 = 300.0;
+
+    fn moved(rect: [f32; 4], by: Vec2) -> [f32; 4] {
+        let start = vec2(0.5, 0.5);
+        CropOverlay::apply_drag(
+            Handle::Inside,
+            rect,
+            start,
+            start + by / vec2(W, H),
+            W,
+            H,
+            false,
+            false,
+        )
+    }
+
+    #[test]
+    fn moving_a_crop_into_the_border_stops_it_without_shrinking_it() {
+        for (by, want) in [
+            (vec2(500.0, 0.0), [200.0, 50.0, 200.0, 100.0]),
+            (vec2(-500.0, 0.0), [0.0, 50.0, 200.0, 100.0]),
+            (vec2(0.0, 900.0), [100.0, 200.0, 200.0, 100.0]),
+            (vec2(-900.0, -900.0), [0.0, 0.0, 200.0, 100.0]),
+        ] {
+            assert_eq!(
+                moved([100.0, 50.0, 200.0, 100.0], by),
+                want,
+                "dragging the crop by {by:?} changed its size instead of \
+                 stopping it at the image border"
+            );
+        }
+    }
+
+    #[test]
+    fn a_crop_small_on_screen_can_still_be_grabbed_to_move() {
+        let mut p = ViewProgram::default();
+        p.set_image(ImageData::new(
+            vec![0u8; (W * H * 4.0) as usize],
+            W as u32,
+            H as u32,
+        ));
+        p.set_bounds(Rectangle::new(iced::Point::ORIGIN, Size::new(W, H)));
+        p.fit();
+        let overlay = CropOverlay::new(p, 0, 190.0, 140.0, 20.0, 20.0, W, H);
+        let (tl, br) = overlay.crop_screen().expect("on screen");
+        assert_eq!(
+            overlay.hit_handle((tl + br) * 0.5),
+            Handle::Inside,
+            "the center of a {}px crop grabs a handle, so it can only be resized",
+            (br - tl).x
+        );
+        assert_eq!(
+            overlay.hit_handle(tl),
+            Handle::TL,
+            "its corner is no longer grabbable"
+        );
     }
 }
