@@ -12,7 +12,7 @@
 //! being viewed.
 //!
 //! JPEG XL is read through its stream, whose channels follow pixel_format:
-//! one for grey, two with alpha, and CMYK's black before any alpha. Indexing
+//! one for gray, two with alpha, and CMYK's black before any alpha. Indexing
 //! three color channels regardless panicked on every grayscale file and read
 //! the black channel of a CMYK one as alpha.
 //!
@@ -1165,7 +1165,7 @@ mod tests {
         out
     }
 
-    fn fits_greys(name: &str, bytes: &[u8]) -> Vec<u8> {
+    fn fits_grays(name: &str, bytes: &[u8]) -> Vec<u8> {
         let path = std::env::temp_dir().join(name);
         std::fs::write(&path, bytes).unwrap();
         let result = ImageData::load_fits(&path);
@@ -1177,16 +1177,16 @@ mod tests {
     #[test]
     fn fits_blank_pixels_stay_out_of_the_stretch() {
         let bytes = fits_i16(4, &[1000, 1020, 1040, -32768], Some(-32768));
-        let greys = fits_greys("bloom-test-blank.fits", &bytes);
-        assert_eq!(greys, vec![0, 127, 255, 0]);
+        let grays = fits_grays("bloom-test-blank.fits", &bytes);
+        assert_eq!(grays, vec![0, 127, 255, 0]);
     }
 
     #[test]
     fn fits_rows_are_drawn_bottom_up() {
         let bytes = fits_i16(2, &[0, 0, 100, 100], None);
-        let greys = fits_greys("bloom-test-rows.fits", &bytes);
+        let grays = fits_grays("bloom-test-rows.fits", &bytes);
         assert_eq!(
-            greys,
+            grays,
             vec![255, 255, 0, 0],
             "the file's first row belongs at the bottom"
         );
@@ -1302,7 +1302,7 @@ mod tests {
     }
 
     #[test]
-    fn grayscale_jpeg_xl_loads_as_grey() {
+    fn grayscale_jpeg_xl_loads_as_gray() {
         for (name, bytes, alpha) in [
             ("bloom_gray.jxl", GRAY_JXL, 255u8),
             ("bloom_gray_alpha.jxl", GRAY_ALPHA_JXL, 128),
@@ -1313,7 +1313,7 @@ mod tests {
             let [r, g, b, a] = [px[0], px[1], px[2], px[3]];
             assert!(
                 r == g && g == b && r.abs_diff(128) <= 2 && a.abs_diff(alpha) <= 2,
-                "{name}: a mid-grey pixel loaded as ({r},{g},{b},{a})"
+                "{name}: a mid-gray pixel loaded as ({r},{g},{b},{a})"
             );
         }
     }
