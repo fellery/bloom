@@ -87,7 +87,13 @@ impl<Message> NumberEntry<Message> {
 }
 
 #[derive(Default)]
-enum State {
+struct State {
+    mode: Mode,
+    ctrl: bool,
+}
+
+#[derive(Default)]
+enum Mode {
     #[default]
     Idle,
     Pending {
@@ -101,10 +107,11 @@ enum State {
     Editing {
         buffer: String,
         needs_focus: bool,
+        original: f32,
     },
 }
 
-impl State {
+impl Mode {
     fn is_editing(&self) -> bool {
         matches!(self, Self::Editing { .. })
     }
@@ -138,7 +145,7 @@ where
     }
 
     fn diff(&self, tree: &mut Tree) {
-        let buffer = tree.state.downcast_ref::<State>().buffer().to_owned();
+        let buffer = tree.state.downcast_ref::<State>().mode.buffer().to_owned();
         tree.diff_children(&[field_editor::input(&buffer, self.text_size)]);
     }
 
@@ -156,7 +163,7 @@ where
         limits: &layout::Limits,
     ) -> layout::Node {
         let bounds = layout::atomic(limits, self.width, self.height);
-        let buffer = tree.state.downcast_ref::<State>().buffer().to_owned();
+        let buffer = tree.state.downcast_ref::<State>().mode.buffer().to_owned();
         let editor = field_editor::layout(tree, renderer, &buffer, self.text_size, bounds.size());
         layout::Node::with_children(bounds.size(), vec![editor])
     }
@@ -174,21 +181,26 @@ where
     ) {
         let bounds = layout.bounds();
 
-        if tree.state.downcast_ref::<State>().is_editing() {
+        if let Event::Keyboard(iced::keyboard::Event::ModifiersChanged(modifiers)) = event {
+            tree.state.downcast_mut::<State>().ctrl = modifiers.control();
+        }
+
+        if tree.state.downcast_ref::<State>().mode.is_editing() {
             field_editor::update_editing(
                 self, tree, event, layout, cursor, renderer, clipboard, shell, viewport,
             );
             return;
         }
 
-        let state = tree.state.downcast_mut::<State>();
+        let ctrl = tree.state.downcast_ref::<State>().ctrl;
+        let state = &mut tree.state.downcast_mut::<State>().mode;
 
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if cursor.is_over(bounds)
                     && let Some(pos) = cursor.position()
                 {
-                    *state = State::Pending {
+                    *state = Mode::Pending {
                         origin_x: pos.x,
                         origin_value: self.value,
                     };
@@ -197,30 +209,31 @@ where
             }
 
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => match *state {
-                State::Pending { .. } => {
-                    *state = State::Editing {
+                Mode::Pending { .. } => {
+                    *state = Mode::Editing {
                         buffer: self.display_value(),
                         needs_focus: true,
+                        original: self.value,
                     };
                     shell.invalidate_layout();
                     shell.request_redraw();
                     shell.capture_event();
                 }
-                State::Dragging { .. } => {
-                    *state = State::Idle;
+                Mode::Dragging { .. } => {
+                    *state = Mode::Idle;
                     shell.capture_event();
                 }
                 _ => {}
             },
 
             Event::Mouse(mouse::Event::CursorMoved { position }) => match *state {
-                State::Pending {
+                Mode::Pending {
                     origin_x,
                     origin_value,
                 } => {
                     let delta_x = position.x - origin_x;
                     if delta_x.abs() >= 4.0 {
-                        *state = State::Dragging {
+                        *state = Mode::Dragging {
                             origin_x,
                             origin_value,
                         };
@@ -229,7 +242,7 @@ where
                         shell.capture_event();
                     }
                 }
-                State::Dragging {
+                Mode::Dragging {
                     origin_x,
                     origin_value,
                 } => {
@@ -241,13 +254,17 @@ where
                 _ => {}
             },
 
-            Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(bounds) => {
+            Event::Mouse(mouse::Event::WheelScrolled { delta })
+                if ctrl && cursor.is_over(bounds) =>
+            {
                 let lines = match delta {
                     mouse::ScrollDelta::Lines { y, .. } => *y,
                     mouse::ScrollDelta::Pixels { y, .. } => *y / 16.0,
                 };
                 let v = self.clamp(self.value + lines * self.step);
-                shell.publish((self.on_change)(v));
+                if v != self.value {
+                    shell.publish((self.on_change)(v));
+                }
                 shell.capture_event();
             }
 
@@ -267,14 +284,14 @@ where
     ) {
         use advanced::Renderer as _;
 
-        let state = tree.state.downcast_ref::<State>();
+        let state = &tree.state.downcast_ref::<State>().mode;
         let bounds = layout.bounds();
         let palette = theme.extended_palette();
         let editing = state.is_editing();
         let is_active = cursor.is_over(bounds)
             || editing
             || state.is_dragging()
-            || matches!(state, State::Pending { .. });
+            || matches!(state, Mode::Pending { .. });
 
         if is_active {
             renderer.fill_quad(
@@ -328,7 +345,7 @@ where
         _viewport: &Rectangle,
         _renderer: &Renderer,
     ) -> mouse::Interaction {
-        let state = tree.state.downcast_ref::<State>();
+        let state = &tree.state.downcast_ref::<State>().mode;
         if state.is_dragging() {
             mouse::Interaction::ResizingHorizontally
         } else if state.is_editing() || cursor.is_over(layout.bounds()) {
@@ -347,9 +364,9 @@ impl<Message: Clone> NumberEntry<Message> {
     }
 
     fn commit(&self, tree: &mut Tree, shell: &mut Shell<'_, Message>) {
-        let buffer = tree.state.downcast_ref::<State>().buffer().to_owned();
+        let buffer = tree.state.downcast_ref::<State>().mode.buffer().to_owned();
         self.publish_buffer(&buffer, shell);
-        *tree.state.downcast_mut::<State>() = State::Idle;
+        tree.state.downcast_mut::<State>().mode = Mode::Idle;
         shell.invalidate_layout();
         shell.request_redraw();
     }
@@ -370,20 +387,21 @@ impl<Message: Clone> field_editor::FieldHost<Message> for NumberEntry<Message> {
     }
 
     fn buffer(tree: &Tree) -> String {
-        tree.state.downcast_ref::<State>().buffer().to_owned()
+        tree.state.downcast_ref::<State>().mode.buffer().to_owned()
     }
 
     fn set_buffer(tree: &mut Tree, buffer: String) {
-        if let State::Editing { buffer: slot, .. } = tree.state.downcast_mut::<State>() {
+        if let Mode::Editing { buffer: slot, .. } = &mut tree.state.downcast_mut::<State>().mode {
             *slot = buffer;
         }
     }
 
     fn take_focus_request(tree: &mut Tree) -> Option<String> {
-        match tree.state.downcast_mut::<State>() {
-            State::Editing {
+        match &mut tree.state.downcast_mut::<State>().mode {
+            Mode::Editing {
                 buffer,
                 needs_focus,
+                ..
             } if *needs_focus => {
                 *needs_focus = false;
                 Some(buffer.clone())
@@ -393,7 +411,18 @@ impl<Message: Clone> field_editor::FieldHost<Message> for NumberEntry<Message> {
     }
 
     fn set_idle(tree: &mut Tree) {
-        *tree.state.downcast_mut::<State>() = State::Idle;
+        tree.state.downcast_mut::<State>().mode = Mode::Idle;
+    }
+
+    fn original(tree: &Tree) -> Option<f32> {
+        match &tree.state.downcast_ref::<State>().mode {
+            Mode::Editing { original, .. } => Some(*original),
+            _ => None,
+        }
+    }
+
+    fn restore(&self, value: f32, shell: &mut Shell<'_, Message>) {
+        shell.publish((self.on_change)(value));
     }
 
     fn filter(&self, input: String) -> String {
@@ -406,5 +435,48 @@ impl<Message: Clone> field_editor::FieldHost<Message> for NumberEntry<Message> {
 
     fn commit(&self, tree: &mut Tree, shell: &mut Shell<'_, Message>) {
         NumberEntry::commit(self, tree, shell)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::test_harness::Harness;
+    use iced::keyboard::{Key, Modifiers, key::Named};
+
+    fn width(value: f32) -> NumberEntry<f32> {
+        NumberEntry::new(value, |v| v).range(1.0, 8000.0).step(1.0)
+    }
+
+    #[test]
+    fn the_wheel_scrolls_the_panel_unless_ctrl_is_held() {
+        let mut h = Harness::new(width(100.0), Size::new(80.0, 20.0));
+        let at = h.center();
+
+        let (captured, sent) = h.wheel(1.0, at);
+        assert!(
+            !captured && sent.is_empty(),
+            "a plain wheel over the field changed it to {sent:?} instead of \
+             letting the edit panel scroll"
+        );
+
+        h.modifiers(Modifiers::CTRL);
+        let (_, sent) = h.wheel(1.0, at);
+        assert_eq!(sent, [101.0], "Ctrl+wheel did not step the field");
+    }
+
+    #[test]
+    fn escape_puts_back_the_value_from_before_typing() {
+        let mut h = Harness::new(width(100.0), Size::new(80.0, 20.0));
+        let at = h.center();
+        h.click(at);
+        h.rebuild(width(4.0));
+
+        let (_, sent) = h.key(Key::Named(Named::Escape));
+        assert_eq!(
+            sent,
+            [100.0],
+            "typing 4 then pressing Escape left the field at 4"
+        );
     }
 }

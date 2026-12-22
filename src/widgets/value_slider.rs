@@ -172,6 +172,16 @@ impl<Message> ValueSlider<Message> {
         self.fmt.decimals > 0
     }
 
+    fn wheel_step(&self, fine: bool) -> f32 {
+        let range = (self.max - self.min).max(0.0);
+        match (fine, self.step > 0.0) {
+            (true, true) => self.step,
+            (true, false) => range / 1000.0,
+            (false, true) => self.step.max(range / 100.0),
+            (false, false) => range / 100.0,
+        }
+    }
+
     fn sanitize(&self, value: f32) -> f32 {
         let clamped = value.clamp(self.min, self.max);
         if self.step > 0.0 {
@@ -204,6 +214,7 @@ impl<Message> ValueSlider<Message> {
 struct State {
     mode: Mode,
     shift: bool,
+    ctrl: bool,
 }
 
 #[derive(Default)]
@@ -220,6 +231,7 @@ enum Mode {
     Editing {
         buffer: String,
         needs_focus: bool,
+        original: f32,
     },
 }
 
@@ -295,7 +307,9 @@ where
         let bounds = layout.bounds();
 
         if let Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) = event {
-            tree.state.downcast_mut::<State>().shift = modifiers.shift();
+            let state = tree.state.downcast_mut::<State>();
+            state.shift = modifiers.shift();
+            state.ctrl = modifiers.control();
         }
 
         if tree.state.downcast_ref::<State>().mode.is_editing() {
@@ -322,6 +336,7 @@ where
                     state.mode = Mode::Editing {
                         buffer: self.fmt.render_bare(self.value),
                         needs_focus: true,
+                        original: self.value,
                     };
                     shell.invalidate_layout();
                     shell.request_redraw();
@@ -373,13 +388,14 @@ where
                 }
             }
 
-            Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(bounds) => {
+            Event::Mouse(mouse::Event::WheelScrolled { delta })
+                if state.ctrl && cursor.is_over(bounds) =>
+            {
                 let lines = match delta {
                     mouse::ScrollDelta::Lines { y, .. } => *y,
                     mouse::ScrollDelta::Pixels { y, .. } => *y / 16.0,
                 };
-                let increment = if self.step > 0.0 { self.step } else { 0.01 };
-                let next = self.sanitize(self.value + lines * increment);
+                let next = self.sanitize(self.value + lines * self.wheel_step(state.shift));
                 if next != self.value {
                     shell.publish((self.on_change)(next));
                     self.publish_end(shell);
@@ -620,6 +636,7 @@ impl<Message: Clone> field_editor::FieldHost<Message> for ValueSlider<Message> {
             Mode::Editing {
                 buffer,
                 needs_focus,
+                ..
             } if *needs_focus => {
                 *needs_focus = false;
                 Some(buffer.clone())
@@ -632,6 +649,18 @@ impl<Message: Clone> field_editor::FieldHost<Message> for ValueSlider<Message> {
         tree.state.downcast_mut::<State>().mode = Mode::Idle;
     }
 
+    fn original(tree: &Tree) -> Option<f32> {
+        match tree.state.downcast_ref::<State>().mode {
+            Mode::Editing { original, .. } => Some(original),
+            _ => None,
+        }
+    }
+
+    fn restore(&self, value: f32, shell: &mut Shell<'_, Message>) {
+        shell.publish((self.on_change)(value));
+        self.publish_end(shell);
+    }
+
     fn filter(&self, input: String) -> String {
         field_editor::filter_number(&input, self.allows_decimal(), self.allows_minus(), 8)
     }
@@ -642,5 +671,55 @@ impl<Message: Clone> field_editor::FieldHost<Message> for ValueSlider<Message> {
 
     fn commit(&self, tree: &mut Tree, shell: &mut Shell<'_, Message>) {
         ValueSlider::commit(self, tree, shell)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::test_harness::Harness;
+    use iced::keyboard::key::Named;
+
+    fn exposure(value: f32) -> ValueSlider<f32> {
+        ValueSlider::new(value, -5.0..=5.0, |v| v).step(0.01)
+    }
+
+    #[test]
+    fn the_wheel_scrolls_the_panel_unless_ctrl_is_held() {
+        let mut h = Harness::new(exposure(0.0), Size::new(200.0, 16.0));
+        let at = h.center();
+
+        let (captured, sent) = h.wheel(1.0, at);
+        assert!(
+            !captured && sent.is_empty(),
+            "a plain wheel over the slider changed it to {sent:?} instead of \
+             letting the edit panel scroll"
+        );
+
+        h.modifiers(keyboard::Modifiers::CTRL);
+        let (captured, sent) = h.wheel(1.0, at);
+        assert!(captured, "Ctrl+wheel did not adjust the slider");
+        let moved = sent.first().copied().unwrap_or_default();
+        assert!(
+            (moved - 0.1).abs() < 1e-4,
+            "one notch moved a -5..5 slider to {moved}, not 1% of its range"
+        );
+    }
+
+    #[test]
+    fn escape_puts_back_the_value_from_before_typing() {
+        let mut h = Harness::new(exposure(1.0), Size::new(200.0, 16.0));
+        let at = h.center();
+        h.modifiers(keyboard::Modifiers::SHIFT);
+        h.click(at);
+        h.modifiers(keyboard::Modifiers::default());
+        h.rebuild(exposure(4.0));
+
+        let (_, sent) = h.key(keyboard::Key::Named(Named::Escape));
+        assert_eq!(
+            sent.first().copied(),
+            Some(1.0),
+            "typing 4 then pressing Escape left the slider at 4"
+        );
     }
 }

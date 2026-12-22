@@ -24,6 +24,8 @@ pub mod number_entry;
 pub mod option_picker;
 pub mod scale_entry;
 pub mod slide_in;
+#[cfg(test)]
+pub mod test_harness;
 pub mod text_overlay;
 pub mod theme_picker;
 pub mod timeline;

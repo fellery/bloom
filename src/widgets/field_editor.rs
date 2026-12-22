@@ -163,6 +163,8 @@ pub trait FieldHost<Message> {
     fn set_buffer(tree: &mut Tree, buffer: String);
     fn take_focus_request(tree: &mut Tree) -> Option<String>;
     fn set_idle(tree: &mut Tree);
+    fn original(tree: &Tree) -> Option<f32>;
+    fn restore(&self, value: f32, shell: &mut Shell<'_, Message>);
     fn filter(&self, input: String) -> String;
     fn publish_buffer(&self, buffer: &str, shell: &mut Shell<'_, Message>);
     fn commit(&self, tree: &mut Tree, shell: &mut Shell<'_, Message>);
@@ -205,6 +207,9 @@ pub fn update_editing<Message, H>(
         ..
     }) = event
     {
+        if let Some(value) = H::original(tree) {
+            host.restore(value, shell);
+        }
         H::set_idle(tree);
         shell.invalidate_layout();
         shell.request_redraw();

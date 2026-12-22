@@ -68,6 +68,7 @@ enum State {
     Editing {
         buffer: String,
         needs_focus: bool,
+        original: f32,
     },
 }
 
@@ -145,6 +146,7 @@ where
             *tree.state.downcast_mut::<State>() = State::Editing {
                 buffer: self.pct_string(),
                 needs_focus: true,
+                original: self.value,
             };
             shell.invalidate_layout();
             shell.request_redraw();
@@ -177,6 +179,7 @@ where
                     *state = State::Editing {
                         buffer: format!("{}", (origin_value * 100.0).round() as i32),
                         needs_focus: true,
+                        original: origin_value,
                     };
                     shell.invalidate_layout();
                     shell.request_redraw();
@@ -365,6 +368,7 @@ impl<Message: Clone> field_editor::FieldHost<Message> for ScaleEntry<Message> {
             State::Editing {
                 buffer,
                 needs_focus,
+                ..
             } if *needs_focus => {
                 *needs_focus = false;
                 Some(buffer.clone())
@@ -375,6 +379,17 @@ impl<Message: Clone> field_editor::FieldHost<Message> for ScaleEntry<Message> {
 
     fn set_idle(tree: &mut Tree) {
         *tree.state.downcast_mut::<State>() = State::Idle;
+    }
+
+    fn original(tree: &Tree) -> Option<f32> {
+        match tree.state.downcast_ref::<State>() {
+            State::Editing { original, .. } => Some(*original),
+            _ => None,
+        }
+    }
+
+    fn restore(&self, value: f32, shell: &mut Shell<'_, Message>) {
+        shell.publish((self.on_change)(value));
     }
 
     fn filter(&self, input: String) -> String {

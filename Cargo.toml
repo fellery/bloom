@@ -103,6 +103,9 @@ nalgebra = "0.34"
 heif = ["dep:libheif-rs"]
 av = ["dep:ffmpeg-next", "dep:cpal", "dep:ringbuf", "dep:crossbeam-channel"]
 
+[dev-dependencies]
+iced_tiny_skia = "0.14.1"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
 
