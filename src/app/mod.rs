@@ -148,6 +148,7 @@ pub enum Message {
     OpenContextMenu(Vec2),
     CloseContextMenu,
     PanStarted,
+    ToggleFullSize(Vec2),
     PanEnded,
     CopyColor,
     CopyPixelPosition,
@@ -447,6 +448,12 @@ impl App {
                 self.program.set_panning(true);
             }
             Message::PanEnded => self.program.set_panning(false),
+            Message::ToggleFullSize(cursor) => {
+                self.program.set_panning(true);
+                if self.gallery.current().is_some() {
+                    self.program.toggle_full_size(cursor);
+                }
+            }
             Message::CopyColor => {
                 if let Some(rgba) = self.picked_color {
                     let hex = crate::ui::hex_color(rgba);

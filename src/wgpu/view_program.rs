@@ -96,10 +96,13 @@ pub(crate) type Histogram = ([u32; 256], [u32; 256], [u32; 256]);
 const HISTOGRAM_TARGET_SAMPLES: usize = 250_000;
 
 const SCALE_COOLDOWN: Duration = Duration::from_millis(30);
+const DOUBLE_CLICK_TIME: Duration = Duration::from_millis(400);
+const DOUBLE_CLICK_SLOP: f32 = 4.0;
 
 pub struct ViewProgramState {
     pub drag: ViewDragState,
     pub last_scale: Option<Instant>,
+    pub last_click: Option<(Instant, Point)>,
 }
 
 impl Default for ViewProgramState {
@@ -107,8 +110,17 @@ impl Default for ViewProgramState {
         Self {
             drag: ViewDragState::Idle,
             last_scale: None,
+            last_click: None,
         }
     }
+}
+
+fn is_double_click(last: &mut Option<(Instant, Point)>, now: Instant, pos: Point) -> bool {
+    let double = last.is_some_and(|(t, p)| {
+        now.duration_since(t) <= DOUBLE_CLICK_TIME && p.distance(pos) <= DOUBLE_CLICK_SLOP
+    });
+    *last = if double { None } else { Some((now, pos)) };
+    double
 }
 
 #[derive(Default)]
@@ -311,6 +323,14 @@ impl ViewProgram {
             self.fit();
         } else {
             self.scale.custom(logical * ratio);
+        }
+    }
+
+    pub fn toggle_full_size(&mut self, cursor: Vec2) {
+        if self.fit_active && (self.zoom() - 1.0).abs() > 1e-4 {
+            self.set_scale(1.0, cursor);
+        } else {
+            self.fit();
         }
     }
 
@@ -1423,6 +1443,14 @@ impl Program<Message> for ViewProgram {
                     && let Some(pos) = cursor.position_over(bounds)
                 {
                     state.drag = ViewDragState::Panning(pos, *button);
+                    if *button == Button::Left
+                        && is_double_click(&mut state.last_click, Instant::now(), pos)
+                    {
+                        let at = cursor.position_in(bounds).unwrap_or(pos);
+                        return Some(Action::publish(Message::ToggleFullSize(Vec2::new(
+                            at.x, at.y,
+                        ))));
+                    }
                     return Some(Action::publish(Message::PanStarted));
                 }
                 if let Event::Mouse(mouse::Event::CursorMoved { .. }) = event
@@ -3024,6 +3052,76 @@ mod document_size_tests {
         p.set_pixel_ratio(1.25);
         assert!((p.scale() - before).abs() < 1e-6);
         assert!((p.zoom() - 2.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn double_click_toggles_between_fit_and_full_size() {
+        let mut p = program(vec![], 1600, 1200);
+        p.set_bounds(bounds(400.0, 300.0));
+        p.fit();
+        let corner = vec2(40.0, 30.0);
+        let under = p.screen_to_image_coords(corner).unwrap();
+        p.toggle_full_size(corner);
+        assert!((p.zoom() - 1.0).abs() < 1e-6, "got {}", p.zoom());
+        let after = p.screen_to_image_coords(corner).unwrap();
+        assert!(
+            (after - under).length() < 1.0,
+            "the pixel under the cursor moved from {under:?} to {after:?}"
+        );
+        p.toggle_full_size(corner);
+        assert!(p.fit_active());
+        assert!((p.zoom() - 0.25).abs() < 1e-6, "got {}", p.zoom());
+    }
+
+    #[test]
+    fn a_double_left_click_on_the_viewer_asks_for_full_size() {
+        let mut p = program(vec![], 1600, 1200);
+        let b = bounds(400.0, 300.0);
+        p.set_bounds(b);
+        let mut state = ViewProgramState::default();
+        let cursor = Cursor::Available(Point::new(50.0, 60.0));
+        let mut press = |button| {
+            let ev = Event::Mouse(mouse::Event::ButtonPressed(button));
+            let msg =
+                Program::update(&p, &mut state, &ev, b, cursor).and_then(|a| a.into_inner().0);
+            let release = Event::Mouse(mouse::Event::ButtonReleased(button));
+            let _ = Program::update(&p, &mut state, &release, b, cursor);
+            msg
+        };
+        assert!(matches!(press(Button::Left), Some(Message::PanStarted)));
+        assert!(matches!(
+            press(Button::Left),
+            Some(Message::ToggleFullSize(v)) if v == vec2(50.0, 60.0)
+        ));
+        assert!(matches!(press(Button::Middle), Some(Message::PanStarted)));
+        assert!(matches!(press(Button::Middle), Some(Message::PanStarted)));
+    }
+
+    #[test]
+    fn a_double_click_is_two_close_presses_in_quick_succession() {
+        let mut last = None;
+        let t = Instant::now();
+        let at = |x: f32| Point::new(x, 10.0);
+        assert!(!is_double_click(&mut last, t, at(10.0)));
+        assert!(is_double_click(
+            &mut last,
+            t + Duration::from_millis(200),
+            at(12.0)
+        ));
+        assert!(
+            !is_double_click(&mut last, t + Duration::from_millis(300), at(12.0)),
+            "a third press must start a new pair, not toggle again"
+        );
+        assert!(!is_double_click(
+            &mut last,
+            t + Duration::from_millis(900),
+            at(12.0)
+        ));
+        assert!(!is_double_click(
+            &mut last,
+            t + Duration::from_millis(1000),
+            at(30.0)
+        ));
     }
 
     #[test]
