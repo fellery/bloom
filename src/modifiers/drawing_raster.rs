@@ -574,7 +574,6 @@ mod tests {
 
         let mut cache = DrawingLayerCache::new(300, 200);
         let mut d = Drawing {
-            erasing: false,
             opacity: 0.6,
             size: 14.0,
             hardness: 0.5,

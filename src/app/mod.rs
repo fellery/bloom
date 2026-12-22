@@ -912,7 +912,7 @@ impl App {
             Some(Action::ToolText) => Task::done(EditMsg::SelectTool(Tool::Text).into()),
             Some(Action::BrushSizeUp) => self.adjust_brush_size(1.0),
             Some(Action::BrushSizeDown) => self.adjust_brush_size(-1.0),
-            Some(Action::ToggleEraser) => self.toggle_eraser(),
+            Some(Action::ToolErase) => Task::done(EditMsg::SelectTool(Tool::Erase).into()),
             Some(Action::TogglePlayback) => {
                 if self.transport.playback_active(&self.program) {
                     Task::done(TransportMsg::TogglePlayback.into())
@@ -1038,7 +1038,7 @@ impl App {
 
     fn draw_target(&self) -> Option<(usize, &crate::modifiers::kinds::Drawing)> {
         use crate::modifiers::ModifierKind;
-        if self.edit.selected_tool != Tool::Draw {
+        if !matches!(self.edit.selected_tool, Tool::Draw | Tool::Erase) {
             return None;
         }
         let is_drawing = |i: usize| {
@@ -1056,16 +1056,6 @@ impl App {
         match &self.program.modifiers[idx].kind {
             ModifierKind::Drawing(d) => Some((idx, d)),
             _ => None,
-        }
-    }
-
-    fn toggle_eraser(&self) -> Task<Message> {
-        use crate::modifiers::ModifierParam;
-        match self.draw_target() {
-            Some((idx, d)) => {
-                Task::done(EditMsg::Update(idx, ModifierParam::DrawingErasing(!d.erasing)).into())
-            }
-            None => Task::none(),
         }
     }
 
@@ -1439,7 +1429,7 @@ mod tests {
     }
 
     #[test]
-    fn x_switches_the_draw_tool_to_erasing_and_back() {
+    fn x_picks_the_eraser_tool_which_rubs_out_strokes() {
         use crate::modifiers::{ModifierKind, ModifierParam};
         let dir = folder("eraser", &["a.png"]);
         let mut app = app();
@@ -1454,25 +1444,27 @@ mod tests {
         };
         press_x(&mut app);
         assert!(
-            app.program.modifiers.is_empty(),
-            "X outside the draw tool did something"
+            app.program.modifiers.is_empty() && app.edit.selected_tool == Tool::Select,
+            "the eraser opened with nothing to erase"
         );
 
         let _ = app.update(EditMsg::SelectTool(Tool::Draw).into());
-        press_x(&mut app);
         let _ =
             app.update(EditMsg::Update(0, ModifierParam::DrawingStrokeStart([0.5, 0.5])).into());
+        let _ = app.update(EditMsg::SelectTool(Tool::Select).into());
         press_x(&mut app);
-        let _ =
-            app.update(EditMsg::Update(0, ModifierParam::DrawingStrokeStart([0.2, 0.2])).into());
+        assert_eq!(app.edit.selected_tool, Tool::Erase);
+        assert_eq!(app.edit.active, Some(0), "the eraser lost the drawing");
+        let _ = app.update(EditMsg::Update(0, ModifierParam::DrawingEraseStart([0.2, 0.2])).into());
         let ModifierKind::Drawing(d) = &app.program.modifiers[0].kind else {
             panic!("no drawing");
         };
         assert_eq!(
             d.strokes.iter().map(|s| s.erase).collect::<Vec<_>>(),
-            [true, false],
-            "each stroke should keep the mode it was drawn in"
+            [false, true],
+            "each stroke should keep the tool it was drawn with"
         );
+        assert_eq!(app.program.modifiers.len(), 1, "the eraser added a layer");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1648,19 +1640,37 @@ mod tests {
         assert!(matches!(&m.kind, ModifierKind::Exposure(e) if e.exposure == 0.0));
         assert!(!m.enabled, "the reset switched the card back on");
 
-        for t in [
-            ModifierType::Drawing,
-            ModifierType::Text,
-            ModifierType::Crop,
-        ] {
-            let mut kind = ModifierKind::from(t.clone());
-            kind.apply_param(ModifierParam::TextContent("hi".into()), None);
-            kind.apply_param(ModifierParam::DrawingStrokeStart([0.5, 0.5]), None);
-            kind.apply_param(ModifierParam::CropX(5.0), Some((40, 30)));
-            assert!(
-                !kind.can_reset(),
-                "{t:?} offers a reset that would throw away work"
-            );
+        let _ = app.update(EditMsg::Add(ModifierType::Drawing).into());
+        let d = app.program.modifiers.len() - 1;
+        let _ =
+            app.update(EditMsg::Update(d, ModifierParam::DrawingStrokeStart([0.5, 0.5])).into());
+        assert!(app.program.modifiers[d].kind.can_reset());
+        let _ = app.update(EditMsg::ResetModifier(d).into());
+        assert!(
+            matches!(&app.program.modifiers[d].kind, ModifierKind::Drawing(k) if k.strokes.is_empty())
+        );
+        let _ = app.update(EditMsg::Undo.into());
+        assert!(
+            matches!(&app.program.modifiers[d].kind, ModifierKind::Drawing(k) if k.strokes.len() == 1),
+            "undo did not bring the strokes back"
+        );
+
+        let _ = app.update(EditMsg::SelectTool(Tool::Text).into());
+        let _ = app.update(EditMsg::AddTextAt(0.2, 0.7).into());
+        let t = app.edit.active.unwrap();
+        let _ = app.update(EditMsg::Update(t, ModifierParam::TextContent("hi".into())).into());
+        assert!(
+            !app.program.modifiers[t].kind.can_reset(),
+            "words and place alone offer a reset"
+        );
+        let _ = app.update(EditMsg::Update(t, ModifierParam::TextSize(90.0)).into());
+        let _ = app.update(EditMsg::ResetModifier(t).into());
+        match &app.program.modifiers[t].kind {
+            ModifierKind::Text(k) => {
+                assert_eq!((k.content.as_str(), k.x, k.y), ("hi", 0.2, 0.7));
+                assert_eq!(k.size, crate::modifiers::kinds::Text::default().size);
+            }
+            other => panic!("{other:?}"),
         }
         let _ = std::fs::remove_dir_all(dir);
     }

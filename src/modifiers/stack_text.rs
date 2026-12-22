@@ -76,7 +76,6 @@ mod tests {
             .collect();
         stack[1].enabled = false;
         stack.push(Modifier::new(ModifierKind::Drawing(Drawing {
-            erasing: true,
             strokes: vec![Stroke {
                 points: vec![[0.1, 0.2], [0.3, 0.4]],
                 size: 12.0,

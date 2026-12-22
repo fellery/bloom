@@ -75,6 +75,7 @@ pub enum Tool {
     Select,
     Crop,
     Draw,
+    Erase,
     Text,
 }
 
@@ -144,7 +145,10 @@ fn records(msg: &EditMsg) -> bool {
 
 fn coalesce_key(msg: &EditMsg) -> Option<Coalesce> {
     match msg {
-        EditMsg::Update(i, ModifierParam::DrawingStrokeStart(_)) => Some(Coalesce::StrokeStart(*i)),
+        EditMsg::Update(
+            i,
+            ModifierParam::DrawingStrokeStart(_) | ModifierParam::DrawingEraseStart(_),
+        ) => Some(Coalesce::StrokeStart(*i)),
         EditMsg::Update(i, ModifierParam::DrawingStrokeExtend(_)) => Some(Coalesce::Stroke(*i)),
         EditMsg::Update(i, ModifierParam::TextX(_) | ModifierParam::TextY(_)) => {
             Some(Coalesce::TextMove(*i))
@@ -231,7 +235,7 @@ fn lock_crop_to_aspect(c: &mut Crop, aspect: f32, img_w: f32, img_h: f32, keep_w
 
 fn leave_a_tool_with_no_layer(state: &mut EditState, program: &ViewProgram) {
     let wants: fn(&ModifierKind) -> bool = match state.selected_tool {
-        Tool::Draw => |k| matches!(k, ModifierKind::Drawing(_)),
+        Tool::Draw | Tool::Erase => |k| matches!(k, ModifierKind::Drawing(_)),
         Tool::Text => |k| matches!(k, ModifierKind::Text(_)),
         _ => return,
     };
@@ -294,10 +298,20 @@ fn update_inner(
             return update_inner(state, program, timed, EditMsg::SelectTool(Tool::Select));
         }
         EditMsg::SelectTool(tool) => {
+            if tool == Tool::Erase
+                && tool_target(&program.modifiers, state.active, |m| {
+                    m.enabled && matches!(m.kind, ModifierKind::Drawing(_))
+                })
+                .is_none()
+            {
+                return Task::done(Message::Notify(Notification::info(
+                    "Nothing to erase yet: the eraser works on Drawing strokes.",
+                )));
+            }
             let was_crop = state.selected_tool == Tool::Crop;
             let is_crop = tool == Tool::Crop;
             let is_text = tool == Tool::Text;
-            let is_draw = tool == Tool::Draw;
+            let is_draw = matches!(tool, Tool::Draw | Tool::Erase);
             state.selected_tool = tool;
             program.crop_tool_active = is_crop;
             if is_crop {
@@ -426,7 +440,7 @@ fn update_inner(
             if let Some(m) = program.modifiers_mut().get_mut(i)
                 && m.kind.can_reset()
             {
-                m.kind = m.kind.defaults();
+                m.kind = m.kind.reset_kind();
                 program.mark_dirty();
             }
         }
@@ -439,7 +453,9 @@ fn update_inner(
         EditMsg::Update(i, param) => {
             let stroke_edit = matches!(
                 param,
-                ModifierParam::DrawingStrokeStart(_) | ModifierParam::DrawingStrokeExtend(_)
+                ModifierParam::DrawingStrokeStart(_)
+                    | ModifierParam::DrawingEraseStart(_)
+                    | ModifierParam::DrawingStrokeExtend(_)
             );
             let img_size = program.stage_input_size(i);
             let keep = match param {

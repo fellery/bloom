@@ -96,7 +96,7 @@
           <div class="defrow"><dt>Add a modifier</dt><dd>Pick it from the modifier list in the edit panel</dd></div>
           <div class="defrow"><dt>Reorder</dt><dd>Drag a modifier up or down the stack</dd></div>
           <div class="defrow"><dt>Retune</dt><dd>Click a modifier&rsquo;s arrow to expand its controls. Hold <kbd>Ctrl</kbd> and scroll over a value to adjust it, or click it to type one; <kbd>Esc</kbd> while typing puts the old value back. Double-click a value to reset it to its default.</dd></div>
-          <div class="defrow"><dt>Reset</dt><dd>The circular arrow on a changed card puts all its values back to their defaults</dd></div>
+          <div class="defrow"><dt>Reset</dt><dd>The circular arrow on a changed card puts all its values back to their defaults. A Crop card goes back to the whole frame, a Drawing card loses its strokes, and a Text card keeps its words and place but restyles to the defaults. <kbd>Ctrl</kbd>+<kbd>Z</kbd> brings back anything a reset removed.</dd></div>
           <div class="defrow"><dt>Compare</dt><dd>Hold <kbd>\</kbd> to see the image without any edits; switched-off cards are dimmed</dd></div>
           <div class="defrow"><dt>Remove</dt><dd>Delete it from the stack</dd></div>
           <div class="defrow"><dt>Undo</dt><dd><kbd>Ctrl</kbd><kbd>Z</kbd> takes back the last change to the stack, and <kbd>Ctrl</kbd><kbd>Y</kbd> or <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Z</kbd> puts it back. A whole slider drag or brush stroke is one step. History starts over when you open another image</dd></div>
@@ -107,11 +107,12 @@
 
       <div class="keygroup">
         <h3>On-canvas tools</h3>
-        <p class="buildnote">Four tools live at the top of the edit panel, each with a keyboard shortcut.</p>
+        <p class="buildnote">Five tools live at the top of the edit panel, each with a keyboard shortcut.</p>
         <dl class="deflist">
           <div class="defrow"><dt>Select <kbd>S</kbd></dt><dd>Pan and inspect without editing</dd></div>
           <div class="defrow"><dt>Crop <kbd>C</kbd></dt><dd>Drag a region on the image, then drag a corner, an edge or the middle to adjust it. Hold <kbd>Shift</kbd> to keep its proportions or <kbd>Ctrl</kbd> to resize from the center. The arrow keys nudge it a pixel at a time, or ten with <kbd>Shift</kbd>. Pick a ratio in its card (Original, 1:1, 4:5 or 16:9) to lock its shape, and Reset to start over from the whole frame. <kbd>Enter</kbd> applies it and <kbd>Esc</kbd> cancels.</dd></div>
-          <div class="defrow"><dt>Draw <kbd>D</kbd></dt><dd>Freehand brush strokes, adjustable size. <kbd>Shift</kbd>-click draws a straight line from where the last stroke ended, and <kbd>Alt</kbd>-click picks up the color under the cursor. <kbd>X</kbd> switches to the eraser, which rubs out strokes but never the photo beneath them.</dd></div>
+          <div class="defrow"><dt>Draw <kbd>D</kbd></dt><dd>Freehand brush strokes, adjustable size. <kbd>Shift</kbd>-click draws a straight line from where the last stroke ended, and <kbd>Alt</kbd>-click picks up the color under the cursor.</dd></div>
+          <div class="defrow"><dt>Eraser <kbd>X</kbd></dt><dd>Rubs out drawing strokes, but never the photo beneath them. It uses the Drawing card&rsquo;s size, hardness and opacity, so a half-opacity eraser fades paint rather than removing it.</dd></div>
           <div class="defrow"><dt>Text <kbd>T</kbd></dt><dd>Type on the canvas, crisp at any zoom. Click an empty spot to start a new box there. <kbd>Ctrl</kbd> with the arrows jumps a word, and <kbd>Up</kbd>/<kbd>Down</kbd> move between lines. <kbd>Alt</kbd>-click picks up a color from the picture for the selected box. <kbd>Esc</kbd> stops typing so single-key shortcuts work again.</dd></div>
         </dl>
       </div>

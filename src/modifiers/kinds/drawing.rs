@@ -18,9 +18,7 @@ use crate::modifiers::{InputRequest, ModifierImpl, ModifierParam, ViewCtx};
 use crate::widgets::color_swatch::ColorSwatch;
 use crate::widgets::value_slider::Fmt;
 
-use super::{finish, hash_f32, picker_row, value_row};
-
-const MODES: [(bool, &str); 2] = [(false, "Brush"), (true, "Eraser")];
+use super::{finish, hash_f32, value_row};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Stroke {
@@ -68,7 +66,6 @@ pub struct Drawing {
     pub size: f32,
     pub hardness: f32,
     pub color: [f32; 3],
-    pub erasing: bool,
     pub strokes: Vec<Stroke>,
 }
 
@@ -79,13 +76,23 @@ impl Default for Drawing {
             size: 20.0,
             hardness: 0.8,
             color: [1.0, 0.15, 0.15],
-            erasing: false,
             strokes: Vec::new(),
         }
     }
 }
 
 impl Drawing {
+    fn start_stroke(&mut self, p: [f32; 2], erase: bool) {
+        self.strokes.push(Stroke {
+            points: vec![p],
+            size: self.size,
+            hardness: self.hardness,
+            opacity: self.opacity,
+            color: self.color,
+            erase,
+        });
+    }
+
     pub fn strokes_sig(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
         (self.strokes.len() as u64).hash(&mut hasher);
@@ -120,15 +127,8 @@ impl ModifierImpl for Drawing {
             ModifierParam::DrawingSize(v) => self.size = v,
             ModifierParam::DrawingHardness(v) => self.hardness = v,
             ModifierParam::DrawingColor(rgb) => self.color = rgb,
-            ModifierParam::DrawingErasing(on) => self.erasing = on,
-            ModifierParam::DrawingStrokeStart(p) => self.strokes.push(Stroke {
-                points: vec![p],
-                size: self.size,
-                hardness: self.hardness,
-                opacity: self.opacity,
-                color: self.color,
-                erase: self.erasing,
-            }),
+            ModifierParam::DrawingStrokeStart(p) => self.start_stroke(p, false),
+            ModifierParam::DrawingEraseStart(p) => self.start_stroke(p, true),
             ModifierParam::DrawingStrokeExtend(p) => {
                 if let Some(s) = self.strokes.last_mut() {
                     s.points.push(p);
@@ -150,7 +150,6 @@ impl ModifierImpl for Drawing {
         for c in self.color {
             hash_f32(c, hasher);
         }
-        self.erasing.hash(hasher);
         self.strokes_sig().hash(hasher);
     }
 
@@ -164,9 +163,6 @@ impl ModifierImpl for Drawing {
         let has_strokes = !self.strokes.is_empty();
 
         finish(column![
-            picker_row("Mode", &MODES, self.erasing, move |on| {
-                EditMsg::Update(index, ModifierParam::DrawingErasing(on)).into()
-            }),
             value_row(
                 "Opacity",
                 self.opacity,

@@ -14,7 +14,7 @@ use iced::{Element, Length, Padding, mouse};
 
 use crate::app::{EditMsg, Message};
 use crate::modifiers::plan::{ImageSpec, stage_inputs};
-use crate::modifiers::{Modifier, ViewCtx};
+use crate::modifiers::{Modifier, ViewCtx, kinds::CropRatio};
 use crate::styles::{
     PAD, modifier_active_card_style, modifier_card_style, modifier_disabled_card_style,
     modifier_drop_indicator_style, plain_icon_button_style, svg_style,
@@ -107,12 +107,24 @@ fn icon_btn<'a>(icon: &'static [u8], msg: Message) -> Element<'a, Message> {
     .into()
 }
 
-fn reset_btn<'a>(index: usize, modifier: &Modifier) -> Element<'a, Message> {
-    if modifier.kind.can_reset() {
-        icon_btn(
-            include_bytes!("../../assets/icons/reset.svg"),
-            EditMsg::ResetModifier(index).into(),
-        )
+fn reset_msg(index: usize, modifier: &Modifier, ctx: ViewCtx) -> Option<EditMsg> {
+    match modifier.kind.as_crop() {
+        Some(c) => {
+            let full = ctx.image_size.is_some_and(|(w, h)| {
+                (c.x, c.y, c.width, c.height) == (0.0, 0.0, w as f32, h as f32)
+            });
+            (!full || ctx.crop_ratio != CropRatio::Free).then_some(EditMsg::ResetCrop(index))
+        }
+        None => modifier
+            .kind
+            .can_reset()
+            .then_some(EditMsg::ResetModifier(index)),
+    }
+}
+
+fn reset_btn<'a>(index: usize, modifier: &Modifier, ctx: ViewCtx) -> Element<'a, Message> {
+    if let Some(msg) = reset_msg(index, modifier, ctx) {
+        icon_btn(include_bytes!("../../assets/icons/reset.svg"), msg.into())
     } else {
         iced::widget::Space::new().width(Length::Fixed(20.0)).into()
     }
@@ -179,7 +191,7 @@ fn card<'a>(
         )
         .width(Length::Fill)
         .clip(true),
-        reset_btn(index, modifier),
+        reset_btn(index, modifier, ctx),
         icon_btn(circle_icon, EditMsg::ToggleEnabled(index).into()),
         icon_btn(
             include_bytes!("../../assets/icons/close.svg"),
@@ -221,4 +233,39 @@ fn add_row<'a>(timed: bool) -> Element<'a, Message> {
         .width(Length::Fill)
         .timed(timed)
         .into()
+}
+
+#[cfg(test)]
+mod reset_tests {
+    use super::*;
+    use crate::modifiers::{ModifierKind, kinds::Crop};
+
+    #[test]
+    fn a_crop_card_resets_to_the_whole_frame_once_it_crops() {
+        let ctx = ViewCtx {
+            image_size: Some((40, 30)),
+            ..ViewCtx::default()
+        };
+        let crop = |w| {
+            Modifier::new(ModifierKind::Crop(Crop {
+                x: 0.0,
+                y: 0.0,
+                width: w,
+                height: 30.0,
+            }))
+        };
+        assert!(reset_msg(0, &crop(40.0), ctx).is_none());
+        assert!(matches!(
+            reset_msg(3, &crop(20.0), ctx),
+            Some(EditMsg::ResetCrop(3))
+        ));
+        let square = ViewCtx {
+            crop_ratio: CropRatio::Square,
+            ..ctx
+        };
+        assert!(matches!(
+            reset_msg(0, &crop(40.0), square),
+            Some(EditMsg::ResetCrop(0))
+        ));
+    }
 }

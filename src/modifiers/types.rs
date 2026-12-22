@@ -391,20 +391,26 @@ impl ModifierKind {
         self.as_impl().hash(hasher);
     }
 
+    pub fn reset_kind(&self) -> ModifierKind {
+        match self {
+            ModifierKind::Text(t) => ModifierKind::Text(crate::modifiers::kinds::Text {
+                content: t.content.clone(),
+                x: t.x,
+                y: t.y,
+                ..Default::default()
+            }),
+            _ => self.defaults(),
+        }
+    }
+
     pub fn can_reset(&self) -> bool {
         use std::hash::Hasher;
-        if matches!(
-            self,
-            ModifierKind::Crop(_) | ModifierKind::Drawing(_) | ModifierKind::Text(_)
-        ) {
-            return false;
-        }
         let hash = |k: &ModifierKind| {
             let mut h = DefaultHasher::new();
             k.hash_into(&mut h);
             h.finish()
         };
-        hash(self) != hash(&self.defaults())
+        hash(self) != hash(&self.reset_kind())
     }
 
     pub fn view(&self, index: usize, ctx: ViewCtx) -> Element<'_, Message> {
@@ -520,7 +526,7 @@ pub enum ModifierParam {
     DrawingSize(f32),
     DrawingHardness(f32),
     DrawingColor([f32; 3]),
-    DrawingErasing(bool),
+    DrawingEraseStart([f32; 2]),
     DrawingStrokeStart([f32; 2]),
     DrawingStrokeExtend([f32; 2]),
     DrawingUndoStroke,

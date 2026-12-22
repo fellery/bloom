@@ -70,6 +70,17 @@ pub fn view<'a>(
             ),
             with_tooltip_key(
                 tool_button(
+                    include_bytes!("../../assets/icons/eraser.svg"),
+                    Tool::Erase,
+                    selected_tool,
+                ),
+                "Eraser",
+                Position::Left,
+                keymap,
+                Action::ToolErase,
+            ),
+            with_tooltip_key(
+                tool_button(
                     include_bytes!("../../assets/icons/text.svg"),
                     Tool::Text,
                     selected_tool,

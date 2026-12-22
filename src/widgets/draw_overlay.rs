@@ -163,7 +163,7 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
         match mouse_event {
             mouse::Event::ButtonPressed(mouse::Button::Left) => {
                 let Some(local) = local else { return };
-                if state.alt {
+                if state.alt && !self.erasing {
                     shell.publish(EditMsg::PickColor(self.modifier_idx, local.x, local.y).into());
                     shell.capture_event();
                     return;
@@ -183,10 +183,12 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
                     Some(p) if state.shift => p,
                     _ => [uv.x, uv.y],
                 };
-                shell.publish(
-                    EditMsg::Update(self.modifier_idx, ModifierParam::DrawingStrokeStart(start))
-                        .into(),
-                );
+                let begin = if self.erasing {
+                    ModifierParam::DrawingEraseStart(start)
+                } else {
+                    ModifierParam::DrawingStrokeStart(start)
+                };
+                shell.publish(EditMsg::Update(self.modifier_idx, begin).into());
                 if start != [uv.x, uv.y] {
                     shell.publish(
                         EditMsg::Update(
@@ -240,7 +242,7 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
             return nav;
         }
         let inside = cursor.position_in(layout.bounds());
-        if state.alt && !state.drawing && inside.is_some() {
+        if state.alt && !self.erasing && !state.drawing && inside.is_some() {
             return mouse::Interaction::Crosshair;
         }
         let over_brush = inside.is_some_and(|p| self.shows_brush(vec2(p.x, p.y)));
@@ -261,7 +263,7 @@ impl Widget<Message, Theme, Renderer> for DrawOverlay {
         cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
-        if tree.state.downcast_ref::<State>().alt {
+        if tree.state.downcast_ref::<State>().alt && !self.erasing {
             return;
         }
         let bounds = layout.bounds();
@@ -381,6 +383,27 @@ mod tests {
         let sent = h.click(at);
         assert!(
             matches!(sent.as_slice(), [Message::Edit(EditMsg::PickColor(0, x, y))] if *x == at.x && *y == at.y),
+            "{sent:?}"
+        );
+    }
+
+    #[test]
+    fn the_eraser_starts_erase_strokes_even_with_alt_held() {
+        let mut h = Harness::new(
+            DrawOverlay::new(program(), 0, 10.0, [1.0; 3], None).erasing(true),
+            Size::new(400.0, 300.0),
+        );
+        h.modifiers(keyboard::Modifiers::ALT);
+        assert_eq!(h.interaction(h.center()), mouse::Interaction::Hidden);
+        let sent = h.click(h.center());
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [Message::Edit(EditMsg::Update(
+                    0,
+                    ModifierParam::DrawingEraseStart(_)
+                ))]
+            ),
             "{sent:?}"
         );
     }

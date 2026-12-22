@@ -126,7 +126,7 @@ pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
         );
     }
 
-    if ctx.selected_tool == &Tool::Draw && ctx.loading.is_none() {
+    if matches!(ctx.selected_tool, Tool::Draw | Tool::Erase) && ctx.loading.is_none() {
         use crate::modifiers::ModifierKind;
         let is_drawing = |i: &usize| {
             ctx.modifiers
@@ -144,7 +144,7 @@ pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
             let last = d.strokes.last().and_then(|s| s.points.last().copied());
             layers.push(
                 DrawOverlay::new(ctx.program.clone(), i, d.size, d.color, last)
-                    .erasing(d.erasing)
+                    .erasing(ctx.selected_tool == &Tool::Erase)
                     .into(),
             );
         }
