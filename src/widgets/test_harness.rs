@@ -6,10 +6,11 @@
 //! click or key press would have sent to the app.
 
 use iced::advanced::layout::{self, Layout};
+use iced::advanced::overlay::Nested;
 use iced::advanced::widget::Tree;
 use iced::advanced::{Shell, clipboard};
 use iced::keyboard::{self, Key};
-use iced::{Element, Event, Font, Pixels, Point, Rectangle, Renderer, Size, Theme, mouse};
+use iced::{Element, Event, Font, Pixels, Point, Rectangle, Renderer, Size, Theme, Vector, mouse};
 
 pub struct Harness<'a, Message> {
     element: Element<'a, Message, Theme, Renderer>,
@@ -71,6 +72,31 @@ impl<'a, Message> Harness<'a, Message> {
         drop(shell);
         self.relayout_if_needed();
         (captured, messages)
+    }
+
+    pub fn send_to_overlays(&mut self, event: Event, at: Point) -> Vec<Message> {
+        let mut messages = Vec::new();
+        let size = self.node.size();
+        if let Some(overlay) = self.element.as_widget_mut().overlay(
+            &mut self.tree,
+            Layout::new(&self.node),
+            &self.renderer,
+            &Rectangle::new(Point::ORIGIN, size),
+            Vector::ZERO,
+        ) {
+            let mut nested = Nested::new(overlay);
+            let node = nested.layout(&self.renderer, size);
+            let mut shell = Shell::new(&mut messages);
+            nested.update(
+                &event,
+                Layout::new(&node),
+                mouse::Cursor::Available(at),
+                &self.renderer,
+                &mut clipboard::Null,
+                &mut shell,
+            );
+        }
+        messages
     }
 
     fn relayout_if_needed(&mut self) {

@@ -214,8 +214,11 @@ impl<Message: Clone> Overlay<Message, Theme, Renderer> for MenuOverlay<'_, '_, M
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<Message>,
     ) {
+        let outside = cursor
+            .position()
+            .is_some_and(|p| !layout.bounds().contains(p));
         if let Event::Mouse(mouse::Event::ButtonPressed(_)) = event
-            && !cursor.is_over(layout.bounds())
+            && outside
         {
             shell.publish(self.on_close.clone());
             shell.capture_event();
@@ -225,6 +228,16 @@ impl<Message: Clone> Overlay<Message, Theme, Renderer> for MenuOverlay<'_, '_, M
 
         let viewport = layout.bounds();
         let had_messages = !shell.is_empty();
+        let picked_in_submenu = had_messages
+            && cursor.position().is_none()
+            && matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            );
+        if picked_in_submenu {
+            shell.publish(self.on_close.clone());
+            return;
+        }
         self.menu.as_widget_mut().update(
             self.menu_tree,
             event,
@@ -238,6 +251,20 @@ impl<Message: Clone> Overlay<Message, Theme, Renderer> for MenuOverlay<'_, '_, M
         if !had_messages && !shell.is_empty() {
             shell.publish(self.on_close.clone());
         }
+    }
+
+    fn overlay<'c>(
+        &'c mut self,
+        layout: Layout<'c>,
+        renderer: &Renderer,
+    ) -> Option<overlay::Element<'c, Message, Theme, Renderer>> {
+        self.menu.as_widget_mut().overlay(
+            self.menu_tree,
+            layout,
+            renderer,
+            &layout.bounds(),
+            Vector::ZERO,
+        )
     }
 
     fn mouse_interaction(
@@ -260,5 +287,64 @@ impl<Message: Clone> Overlay<Message, Theme, Renderer> for MenuOverlay<'_, '_, M
         }
 
         interaction
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::styles::DROPDOWN_ROW_HEIGHT;
+    use crate::widgets::menu::{menu_item, styled_menu, sub_menu};
+    use crate::widgets::test_harness::Harness;
+    use iced::widget::{Space, column};
+
+    #[derive(Debug, Clone, PartialEq)]
+    enum Msg {
+        Open,
+        Close,
+        Top,
+        Inner,
+    }
+
+    #[test]
+    fn an_item_in_a_submenu_runs_and_then_closes_the_menu() {
+        let menu = styled_menu(
+            column![
+                menu_item("Top", Msg::Top),
+                sub_menu(
+                    "Copy",
+                    styled_menu(column![menu_item("Inner", Msg::Inner)], 120)
+                ),
+            ],
+            160,
+        );
+        let mut h = Harness::new(
+            ContextMenu::new(
+                Space::new().width(Length::Fill).height(Length::Fill),
+                menu,
+                Some(Point::new(10.0, 10.0)),
+                |_| Msg::Open,
+                Msg::Close,
+            ),
+            Size::new(600.0, 400.0),
+        );
+        let row = DROPDOWN_ROW_HEIGHT;
+        let copy_row = Point::new(60.0, 16.0 + row + 2.0 + row / 2.0);
+        let moved = |p: Point| Event::Mouse(mouse::Event::CursorMoved { position: p });
+        let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+
+        assert!(h.send_to_overlays(moved(copy_row), copy_row).is_empty());
+        let inner = Point::new(240.0, copy_row.y);
+        assert!(h.send_to_overlays(moved(inner), inner).is_empty());
+        assert_eq!(
+            h.send_to_overlays(press.clone(), inner),
+            [],
+            "pressing in the submenu counted as a click outside the menu"
+        );
+        assert_eq!(h.send_to_overlays(release, inner), [Msg::Inner, Msg::Close]);
+
+        let away = Point::new(500.0, 350.0);
+        assert_eq!(h.send_to_overlays(press, away), [Msg::Close]);
     }
 }

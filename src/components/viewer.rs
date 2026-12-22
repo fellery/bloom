@@ -32,7 +32,7 @@ use crate::{
         crop_overlay::CropOverlay,
         draw_overlay::DrawOverlay,
         loading_spinner::Circular,
-        menu::{menu_item, menu_item_enabled, menu_separator, styled_menu},
+        menu::{menu_item, menu_item_enabled, menu_separator, styled_menu, sub_menu},
         text_overlay::TextOverlay,
     },
 };
@@ -195,18 +195,26 @@ pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
         column![
             menu_item_enabled("Open File Location", Message::OpenFileLocation, has_file),
             menu_separator(),
-            menu_item_enabled("Copy Color", Message::CopyColor, ctx.on_image),
-            menu_item_enabled(
-                "Copy Pixel Position",
-                Message::CopyPixelPosition,
-                ctx.on_image
-            ),
-            menu_item_enabled("Copy Image", Message::CopyImage, has_media),
-            menu_item_enabled("Copy File Path", Message::CopyPath, has_file),
-            menu_item_enabled(
-                "Copy Edits",
-                Message::CopyEdits,
-                has_media && !ctx.modifiers.is_empty()
+            sub_menu(
+                "Copy",
+                styled_menu(
+                    column![
+                        menu_item_enabled("Image", Message::CopyImage, has_media),
+                        menu_item_enabled("Color", Message::CopyColor, ctx.on_image),
+                        menu_item_enabled(
+                            "Pixel Position",
+                            Message::CopyPixelPosition,
+                            ctx.on_image
+                        ),
+                        menu_item_enabled("File Path", Message::CopyPath, has_file),
+                        menu_item_enabled(
+                            "Edits",
+                            Message::CopyEdits,
+                            has_media && !ctx.modifiers.is_empty()
+                        ),
+                    ],
+                    150,
+                ),
             ),
             menu_separator(),
             menu_item_enabled("Export", Message::ExportImage, has_media),
