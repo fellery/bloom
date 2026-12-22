@@ -1,17 +1,61 @@
 //! The list of media files next to the open one, for stepping through a folder.
 //!
 //! The folder is read once when a file opens and not watched afterward, so a
-//! file added later does not appear until the next open. Entries are sorted by
-//! path, which is what makes next and previous stable across runs.
+//! file added later does not appear until the next open. Entries are sorted the
+//! way a file manager lists them: case-insensitively, with runs of digits
+//! compared as numbers, so img2 comes before img10 and a.jpg before B.jpg.
+//! Names equal under that order fall back to plain comparison, which keeps the
+//! order total, and therefore stable across runs and searchable.
 //!
 //! A symlink is followed before the file check, so a link to an image is
 //! included and a link to a directory is not.
 
 use std::{
+    cmp::Ordering,
     fmt,
     fs::read_dir,
     path::{Path, PathBuf},
 };
+
+fn natural_cmp(a: &Path, b: &Path) -> Ordering {
+    let key = |p: &Path| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    };
+    natural_str_cmp(&key(a), &key(b)).then_with(|| a.cmp(b))
+}
+
+fn natural_str_cmp(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a, b);
+    loop {
+        let (Some(ca), Some(cb)) = (a.chars().next(), b.chars().next()) else {
+            return a.len().cmp(&b.len());
+        };
+        if ca.is_ascii_digit() && cb.is_ascii_digit() {
+            let run = |s: &str| s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+            let (da, db) = (&a[..run(a)], &b[..run(b)]);
+            let (ta, tb) = (da.trim_start_matches('0'), db.trim_start_matches('0'));
+            let ord = ta
+                .len()
+                .cmp(&tb.len())
+                .then_with(|| ta.cmp(tb))
+                .then_with(|| da.len().cmp(&db.len()));
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            a = &a[da.len()..];
+            b = &b[db.len()..];
+        } else {
+            let ord = ca.cmp(&cb);
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            a = &a[ca.len_utf8()..];
+            b = &b[cb.len_utf8()..];
+        }
+    }
+}
 
 pub const SUPPORTED: &[&str] = &[
     "jpg",
@@ -151,9 +195,9 @@ impl Gallery {
             })
             .collect();
 
-        paths.sort_unstable();
+        paths.sort_unstable_by(|a, b| natural_cmp(a, b));
 
-        let index = match paths.binary_search_by(|p| p.as_path().cmp(file_path)) {
+        let index = match paths.binary_search_by(|p| natural_cmp(p, file_path)) {
             Ok(index) => index,
             Err(index) => {
                 paths.insert(index, file_path.to_path_buf());
@@ -297,6 +341,46 @@ mod tests {
         let gallery = Gallery::new(&dir.join("a.jpg"));
 
         assert_eq!(names(&gallery), vec!["a.jpg", "b.PNG"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_folder_is_listed_the_way_a_file_manager_lists_it() {
+        let dir = fixture("natural");
+        let files = [
+            "img10.jpg",
+            "B.jpg",
+            "img2.jpg",
+            "a.jpg",
+            "img02.jpg",
+            "img1.jpg",
+            "shot 9 final.png",
+            "shot 10.png",
+        ];
+        for f in files {
+            std::fs::write(dir.join(f), b"x").unwrap();
+        }
+
+        let gallery = Gallery::new(&dir.join("img2.jpg"));
+
+        assert_eq!(
+            names(&gallery),
+            vec![
+                "a.jpg",
+                "B.jpg",
+                "img1.jpg",
+                "img2.jpg",
+                "img02.jpg",
+                "img10.jpg",
+                "shot 9 final.png",
+                "shot 10.png",
+            ]
+        );
+        assert_eq!(
+            gallery.current().and_then(|p| p.file_name()),
+            Some(std::ffi::OsStr::new("img2.jpg")),
+            "the opened file was not found in the sorted list"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
