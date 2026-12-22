@@ -300,7 +300,7 @@ pub fn view<'a>(
         }
     }
     let count = gallery.len();
-    if count > 0 {
+    if count > 0 && gallery.current().is_some() {
         file_rows.push(row_item(
             "In folder",
             format!("{} / {}", gallery.position() + 1, count),

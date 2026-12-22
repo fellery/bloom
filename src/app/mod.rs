@@ -287,6 +287,9 @@ impl App {
             }
             Message::ClipboardLoaded(media) => {
                 self.loading = None;
+                self.pending_media = None;
+                self.load_generation = self.load_generation.wrapping_add(1);
+                self.gallery.detach();
                 if let Err(e) = self.apply_media(media) {
                     return Task::done(Message::Notify(Notification::error(e)));
                 }
@@ -948,6 +951,40 @@ mod tests {
             app.program.current_image().is_none(),
             "a.png is still described while its pixels are gone and b.png is in the title"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_paste_during_a_load_is_not_replaced_when_the_load_finishes() {
+        let dir = folder("paste", &["a.png", "b.png"]);
+        let mut app = app();
+        open(&mut app, dir.join("a.png"), image(4, 4));
+
+        let _ = app.update(Message::MediaSelected(dir.join("b.png")));
+        let stale = app.load_generation;
+        let _ = app.update(Message::ClipboardLoaded(image(8, 8)));
+        let _ = app.update(Message::MediaLoaded(stale, image(4, 4)));
+
+        let shown = app.program.current_image().unwrap();
+        assert_eq!(
+            (shown.width, shown.height),
+            (8, 8),
+            "the paste was replaced"
+        );
+        assert_eq!(app.gallery.current(), None, "b.png is not what is shown");
+        assert_eq!(app.suggested_export_name("png"), "export.png");
+
+        let _ = app.update(Message::Next);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn next_after_a_paste_returns_to_the_folder() {
+        let dir = folder("paste-next", &["a.png", "b.png"]);
+        let mut app = app();
+        open(&mut app, dir.join("a.png"), image(4, 4));
+        let _ = app.update(Message::ClipboardLoaded(image(8, 8)));
+        assert_eq!(app.gallery.next(), Some(&dir.join("b.png")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

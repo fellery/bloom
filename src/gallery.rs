@@ -119,6 +119,7 @@ pub struct Gallery {
     paths: Vec<PathBuf>,
     index: usize,
     file_size: Option<u64>,
+    detached: bool,
 }
 
 impl Gallery {
@@ -165,6 +166,7 @@ impl Gallery {
             paths,
             index,
             file_size,
+            detached: false,
         }
     }
 
@@ -185,6 +187,7 @@ impl Gallery {
         let file_path = std::path::absolute(&file_path).unwrap_or(file_path);
         if let Some(index) = self.paths.iter().position(|p| p == &file_path) {
             self.index = index;
+            self.detached = false;
         } else {
             *self = Gallery::new(&file_path);
             return self.current();
@@ -193,7 +196,13 @@ impl Gallery {
         self.current()
     }
 
+    pub fn detach(&mut self) {
+        self.detached = true;
+        self.file_size = None;
+    }
+
     pub fn next(&mut self) -> Option<&PathBuf> {
+        self.detached = false;
         if !self.paths.is_empty() {
             self.index = (self.index + 1) % self.paths.len();
             self.refresh_file_size();
@@ -202,6 +211,7 @@ impl Gallery {
     }
 
     pub fn previous(&mut self) -> Option<&PathBuf> {
+        self.detached = false;
         if !self.paths.is_empty() {
             self.index = (self.index + self.paths.len() - 1) % self.paths.len();
             self.refresh_file_size();
@@ -214,6 +224,9 @@ impl Gallery {
     }
 
     pub fn current(&self) -> Option<&PathBuf> {
+        if self.detached {
+            return None;
+        }
         self.paths.get(self.index)
     }
 
