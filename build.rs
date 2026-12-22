@@ -1,9 +1,11 @@
 fn main() {
     #[cfg(windows)]
-    winres::WindowsResource::new()
-        .set_icon("assets/logo/bloom.ico")
-        .compile()
-        .expect("failed to compile Windows resource");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        winres::WindowsResource::new()
+            .set_icon("assets/logo/bloom.ico")
+            .compile()
+            .expect("failed to compile Windows resource");
+    }
 
     #[cfg(all(windows, feature = "av"))]
     copy_ffmpeg_dlls();

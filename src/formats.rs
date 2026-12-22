@@ -107,10 +107,12 @@ pub const SUPPORTED: &[&str] = &[
     "epsf",
 ];
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const VIDEO: &[&str] = &[
     "mp4", "m4v", "mov", "mkv", "webm", "avi", "mpg", "mpeg", "ts", "m2ts", "wmv", "flv",
 ];
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn is_video(ext: &str) -> bool {
     VIDEO.iter().any(|v| v.eq_ignore_ascii_case(ext))
 }
