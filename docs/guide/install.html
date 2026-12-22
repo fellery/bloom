@@ -1,32 +1,63 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>bloom / installation</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#08090b">
+<meta name="color-scheme" content="dark light">
+<title>Installation / bloom docs</title>
 <meta name="description" content="Install bloom on Windows, macOS and Linux.">
-<link rel="icon" type="image/png" href="../img/bloom32.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Martian+Mono:wght@400;700;800&display=swap" rel="stylesheet">
+<link rel="canonical" href="https://bloomview.rs/guide/install.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="bloom">
+<meta property="og:title" content="Installation / bloom docs">
+<meta property="og:description" content="Install bloom on Windows, macOS and Linux.">
+<meta property="og:url" content="https://bloomview.rs/guide/install.html">
+<meta property="og:image" content="https://bloomview.rs/demo/camera-og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="800">
+<meta property="og:image:alt" content="bloom showing a photo, with the info panel open">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../img/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="../img/bloom32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="../img/apple-touch-icon.png">
+<link rel="preload" href="../fonts/martian-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/martian-mono-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/martian-mono-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<script>
+  (function () {
+    var t = null;
+    try {
+      t = localStorage.getItem('theme');
+    } catch (e) {}
+    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    document.documentElement.dataset.theme = t;
+    if (t === 'light') document.querySelector('meta[name="theme-color"]').content = '#f4f4f2';
+  })();
+</script>
+<style>
+  html { background: #08090b; }
+  html[data-theme='light'] { background: #f4f4f2; }
+</style>
 <link rel="stylesheet" href="../style.css">
+<script src="../site.js" defer></script>
 </head>
 <body>
-
-<nav class="nav">
-  <a class="brand" href="../index.html"><img src="../img/bloom32.png" alt="">bloom</a>
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <a class="brand" href="../index.html"><img src="../img/bloom32.png" alt="" width="22" height="22">bloom</a>
   <form class="guide-search" role="search" autocomplete="off">
-    <input type="search" class="guide-search-input" placeholder="Search docs…" aria-label="Search documentation">
+    <input type="search" class="guide-search-input" placeholder="Search the docs" aria-label="Search the docs">
     <div class="guide-search-results" hidden></div>
   </form>
-  <span class="links">
-    <a href="index.html" class="active">Docs</a>
-    <a class="iconlink" href="https://github.com/fellery/bloom" aria-label="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.37.5 0 5.87 0 12.5c0 5.3 3.44 9.8 8.21 11.39.6.11.82-.26.82-.58 0-.29-.01-1.04-.02-2.05-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.5.99.11-.78.42-1.3.76-1.6-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.62-5.49 5.92.43.37.81 1.1.81 2.22 0 1.6-.01 2.9-.01 3.29 0 .32.22.7.82.58A12 12 0 0 0 24 12.5C24 5.87 18.63.5 12 .5Z"/></svg></a>
-  </span>
-</nav>
-
+  <nav class="links" aria-label="Site">
+    <a href="../guide/index.html" aria-current="page">Docs</a>
+    <a class="iconlink" href="https://github.com/fellery/bloom" aria-label="bloom on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5C5.37.5 0 5.87 0 12.5c0 5.3 3.44 9.8 8.21 11.39.6.11.82-.26.82-.58 0-.29-.01-1.04-.02-2.05-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.5.99.11-.78.42-1.3.76-1.6-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.66 1.66.24 2.88.12 3.18.77.84 1.24 1.91 1.24 3.22 0 4.61-2.81 5.62-5.49 5.92.43.37.81 1.1.81 2.22 0 1.6-.01 2.9-.01 3.29 0 .32.22.7.82.58A12 12 0 0 0 24 12.5C24 5.87 18.63.5 12 .5Z"/></svg></a>
+    <button class="theme-toggle" type="button" aria-label="Switch theme" hidden><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="4.9" y1="4.9" x2="6.3" y2="6.3"/><line x1="17.7" y1="17.7" x2="19.1" y2="19.1"/><line x1="4.9" y1="19.1" x2="6.3" y2="17.7"/><line x1="17.7" y1="6.3" x2="19.1" y2="4.9"/></g></svg><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.6A8.5 8.5 0 1 1 9.4 3.5a7 7 0 0 0 11.1 11.1Z"/></svg></button>
+  </nav>
+</header>
 <div class="docwrap">
-  <aside class="sidebar">
+  <nav class="sidebar" aria-label="Docs">
     <span class="navlabel">Overview</span>
     <a href="index.html">Features</a>
     <a href="getting-started.html">Getting started</a>
@@ -42,11 +73,11 @@
     <a href="modifiers.html">Modifiers</a>
     <a href="themes.html">Themes</a>
     <span class="navlabel">Get bloom</span>
-    <a href="install.html" class="active">Installation</a>
+    <a href="install.html" aria-current="page">Installation</a>
     <a href="build.html">Build from source</a>
-  </aside>
+  </nav>
 
-  <div class="content">
+  <main class="content" id="main" tabindex="-1">
     <nav class="crumbs" aria-label="Breadcrumb">
       <a href="../index.html">bloom</a>
       <span class="sep">/</span>
@@ -55,7 +86,7 @@
       <span class="here">Installation</span>
     </nav>
     <section class="docsection" id="install">
-      <h2>Installation</h2>
+      <h1>Installation</h1>
       <p class="lead">Grab the build for your platform with the Download button or from the <a href="https://github.com/fellery/bloom/releases">releases page</a>.</p>
       <div class="install">
         <div class="os">
@@ -82,19 +113,18 @@
         </div>
       </div>
     </section>
-  </div>
+  </main>
 </div>
 
 <footer>
-  <div class="flinks">
+  <nav class="flinks" aria-label="Project">
     <a href="https://github.com/fellery/bloom">GitHub</a>
     <a href="https://github.com/fellery/bloom/releases">Releases</a>
     <a href="https://github.com/fellery/bloom/blob/main/LICENSE">License (GPL-3.0)</a>
-  </div>
-  <div>Entirely local &middot; no telemetry &middot; built with Rust</div>
+  </nav>
+  <p>Entirely local. No telemetry. Built with Rust.</p>
 </footer>
 
 <script src="guide.js"></script>
-
 </body>
 </html>

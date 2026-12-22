@@ -3,7 +3,7 @@
     "title": "Features",
     "section": "Overview",
     "url": "index.html",
-    "text": "GPU rendering wgpu mipmaps 80+ formats jpeg png webp heic jpeg xl psd svg dicom raw animation gif apng animated video mp4 mov mkv webm audio frame stepping modifiers non-destructive pipeline draw text brush strokes canvas huge images 2500 MP info panel exif dimensions pixel color rgb histogram export crop rotation 100% local no telemetry no accounts no network analytics"
+    "text": "GPU rendering wgpu mipmaps 98 file types formats jpeg png webp heic jpeg xl psd svg dicom raw animation gif apng animated video mp4 mov mkv webm audio frame stepping modifiers non-destructive pipeline draw text brush strokes canvas huge images 2500 MP info panel exif dimensions pixel color rgb histogram export crop rotation 100% local no telemetry no accounts no network analytics"
   },
   {
     "title": "Getting started",
