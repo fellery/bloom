@@ -108,6 +108,23 @@ impl<'a, Message> Harness<'a, Message> {
         )
     }
 
+    pub fn hover(&mut self, at: Point) -> bool {
+        let mut messages = Vec::new();
+        let mut shell = Shell::new(&mut messages);
+        let viewport = Rectangle::new(Point::ORIGIN, self.node.size());
+        self.element.as_widget_mut().update(
+            &mut self.tree,
+            &Event::Mouse(mouse::Event::CursorMoved { position: at }),
+            Layout::new(&self.node),
+            mouse::Cursor::Available(at),
+            &self.renderer,
+            &mut clipboard::Null,
+            &mut shell,
+            &viewport,
+        );
+        !matches!(shell.redraw_request(), iced::window::RedrawRequest::Wait)
+    }
+
     pub fn interaction(&self, at: Point) -> mouse::Interaction {
         let viewport = Rectangle::new(Point::ORIGIN, self.node.size());
         self.element.as_widget().mouse_interaction(

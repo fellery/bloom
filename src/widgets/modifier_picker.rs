@@ -27,7 +27,7 @@ use crate::styles::{
     DROPDOWN_GAP, DROPDOWN_ITEM_PADDING_H, DROPDOWN_PADDING, DROPDOWN_ROW_HEIGHT,
     DROPDOWN_SCROLLBAR_GUTTER, DROPDOWN_SCROLLBAR_WIDTH, DROPDOWN_SEARCH_H,
     DROPDOWN_SEARCH_TEXT_SIZE, DROPDOWN_SEARCH_V_PAD, DROPDOWN_TEXT_SIZE, dropdown_search_style,
-    muted_text, radius,
+    menu_container_style, muted_text, radius,
 };
 use crate::widgets::menu::{SubMenuSide, menu_item_enabled, styled_menu, sub_menu};
 
@@ -63,6 +63,7 @@ struct State {
     content: Option<Element<'static, Op, Theme, Renderer>>,
     menu_tree: Option<Tree>,
     picked: std::rc::Rc<std::cell::Cell<bool>>,
+    hovered: bool,
 }
 
 pub struct ModifierPicker<Message> {
@@ -127,6 +128,14 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for ModifierPicker<Message
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
+        if let Event::Mouse(mouse::Event::CursorMoved { .. }) = event {
+            let state = tree.state.downcast_mut::<State>();
+            let over = cursor.is_over(layout.bounds());
+            if state.hovered != over {
+                state.hovered = over;
+                shell.request_redraw();
+            }
+        }
         if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event
             && cursor.is_over(layout.bounds())
         {
@@ -266,17 +275,7 @@ fn build_content<'a>(query: &str, timed: bool) -> Element<'a, Op, Theme, Rendere
     container(column![body, search].spacing(GAP).width(Length::Fill))
         .padding(PADDING)
         .width(Length::Fill)
-        .style(|theme: &Theme| container::Style {
-            background: Some(Background::Color(
-                theme.extended_palette().background.weak.color,
-            )),
-            border: Border {
-                color: theme.extended_palette().background.strong.color,
-                width: 1.0,
-                radius: radius().into(),
-            },
-            ..container::Style::default()
-        })
+        .style(panel_style)
         .into()
 }
 
@@ -289,6 +288,10 @@ fn categories() -> Vec<(&'static str, Vec<&'static ModifierType>)> {
         }
     }
     cats
+}
+
+fn panel_style(theme: &Theme) -> container::Style {
+    menu_container_style(theme)
 }
 
 fn submenu_body<'a>(timed: bool) -> Element<'a, Op, Theme, Renderer> {
@@ -626,5 +629,37 @@ impl<'a, Message: Clone + 'a> From<ModifierPicker<Message>>
 {
     fn from(picker: ModifierPicker<Message>) -> Self {
         Self::new(picker)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::styles::menu_item_hover_color;
+    use crate::widgets::test_harness::Harness;
+
+    #[test]
+    fn a_hovered_row_stands_out_from_the_menu_in_every_theme() {
+        for theme in crate::config::all_themes().iter() {
+            let panel = panel_style(theme).background;
+            let hover = Some(Background::Color(menu_item_hover_color(theme)));
+            assert_ne!(panel, hover, "{theme}: a hovered category row is invisible");
+            let row = result_row_style(theme, button::Status::Hovered, true).background;
+            assert_ne!(panel, row, "{theme}: a hovered search result is invisible");
+        }
+    }
+
+    #[test]
+    fn the_trigger_redraws_when_the_cursor_crosses_it() {
+        let mut h = Harness::new(
+            ModifierPicker::new(|_t: ModifierType| ()).width(Length::Fixed(200.0)),
+            Size::new(200.0, 40.0),
+        );
+        assert!(h.hover(h.center()), "entering did not redraw the hover");
+        assert!(!h.hover(h.center()), "moving within it redrew for nothing");
+        assert!(
+            h.hover(Point::new(500.0, 500.0)),
+            "leaving did not clear the hover"
+        );
     }
 }
