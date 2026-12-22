@@ -308,6 +308,20 @@ pub fn icon_button_style(theme: &Theme, status: button::Status) -> button::Style
     }
 }
 
+pub fn info_value_style(theme: &Theme, status: button::Status) -> button::Style {
+    let palette = theme.extended_palette();
+    let background = match status {
+        button::Status::Hovered => Some(Background::Color(palette.background.weak.color)),
+        button::Status::Pressed => Some(Background::Color(palette.background.strong.color)),
+        _ => None,
+    };
+    button::Style {
+        background,
+        text_color: palette.background.base.text,
+        ..Default::default()
+    }
+}
+
 pub fn plain_icon_button_style(theme: &Theme, status: button::Status) -> button::Style {
     icon_button_style(theme, status)
 }

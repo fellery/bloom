@@ -169,6 +169,10 @@ pub enum Message {
     CopyPixelPosition,
     CopyImage,
     Copied(Result<String, String>),
+    CopyValue {
+        label: String,
+        value: String,
+    },
     CopyPath,
     OpenFileLocation,
     MoveToTrash,
@@ -521,6 +525,14 @@ impl App {
                         Ok(what) => Notification::info(format!("Copied {what}")),
                         Err(e) => Notification::error(format!("Copy failed: {e}")),
                     }));
+            }
+            Message::CopyValue { label, value } => {
+                let what = if value.chars().count() <= 32 {
+                    value.clone()
+                } else {
+                    label
+                };
+                return tasks::copy_text(value, what);
             }
             Message::CopyPath => {
                 if let Some(path) = self.gallery.current() {

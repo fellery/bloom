@@ -21,7 +21,7 @@
     "title": "Info panel",
     "section": "Using bloom",
     "url": "info-panel.html",
-    "text": "info panel toggle i file filename format in folder image dimensions aspect ratio scale bit depth profile dpi file size ram vram color eyedropper crosshair pixel rgba copy color histogram rgb exif camera lens exposure iso video codec frame rate duration bitrate pixel format color space rotation collapsible sections"
+    "text": "info panel toggle i click to copy value clipboard file filename format in folder image dimensions aspect ratio scale bit depth profile dpi file size ram vram color eyedropper crosshair pixel rgba copy color histogram rgb exif camera lens exposure iso video codec frame rate duration bitrate pixel format color space rotation collapsible sections"
   },
   {
     "title": "Export",

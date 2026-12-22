@@ -9,6 +9,10 @@
 //!
 //! Long filenames are truncated in the middle of the stem rather than at the
 //! end, since the extension is usually the part worth keeping.
+//!
+//! Clicking a value copies it. The filename copies in full however it is
+//! shortened, and the cursor rows copy the last pixel hovered, which is still
+//! on show once the cursor has left the image for the panel.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -131,16 +135,29 @@ fn section_header(
 }
 
 fn row_item<'a>(lbl: &'a str, val: impl ToString, muted: Color) -> Element<'a, Message> {
+    let val = val.to_string();
+    copy_row(lbl, val.clone(), val, muted)
+}
+
+fn copy_row<'a>(lbl: &'a str, shown: String, copied: String, muted: Color) -> Element<'a, Message> {
     row![
         text(lbl)
             .size(INFO_ROW_FONT_SIZE)
             .color(muted)
             .font(MONO)
             .width(Length::Fill),
-        text(val.to_string())
-            .size(INFO_ROW_FONT_SIZE)
-            .font(MONO)
-            .align_x(Horizontal::Right),
+        button(
+            text(shown)
+                .size(INFO_ROW_FONT_SIZE)
+                .font(MONO)
+                .align_x(Horizontal::Right),
+        )
+        .padding(0)
+        .style(crate::styles::info_value_style)
+        .on_press(Message::CopyValue {
+            label: lbl.to_lowercase(),
+            value: copied,
+        }),
     ]
     .into()
 }
@@ -279,9 +296,10 @@ pub fn view<'a>(
     let mut file_rows: Vec<Element<'a, Message>> = Vec::new();
     if let Some(p) = path {
         if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-            let filename_row = row_item(
+            let filename_row = copy_row(
                 "Filename",
                 truncate_filename(name, FILENAME_MAX_CHARS),
+                name.to_string(),
                 muted,
             );
             file_rows.push(if let Some(path_str) = p.to_str() {
@@ -505,4 +523,34 @@ pub fn view<'a>(
     .height(Length::Fill)
     .width(Length::Fixed(INFO_PANEL_WIDTH))
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::test_harness::Harness;
+    use iced::Size;
+
+    #[test]
+    fn clicking_a_value_copies_it_in_full() {
+        let mut h = Harness::new(
+            copy_row(
+                "Filename",
+                "a-very~.png".into(),
+                "a-very-long-name.png".into(),
+                Color::BLACK,
+            ),
+            Size::new(240.0, 16.0),
+        );
+        let sent = h.click(Point::new(236.0, 8.0));
+        assert!(
+            matches!(sent.as_slice(), [Message::CopyValue { label, value }]
+                if label == "filename" && value == "a-very-long-name.png"),
+            "{sent:?}"
+        );
+        assert!(
+            h.click(Point::new(10.0, 8.0)).is_empty(),
+            "a click on the label copied something"
+        );
+    }
 }
