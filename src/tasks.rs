@@ -61,6 +61,7 @@ pub fn load_from_clipboard() -> iced::Task<Message> {
                 Message::ClipboardLoaded(MediaData::Image(data))
             }
             Ok(Some(ClipboardImage::Path(path))) => Message::MediaSelected(path),
+            Ok(Some(ClipboardImage::Edits(text))) => Message::PasteEdits(text),
             _ => Message::Noop,
         }
     })

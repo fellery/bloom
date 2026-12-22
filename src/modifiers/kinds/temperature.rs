@@ -13,7 +13,8 @@ use crate::widgets::value_slider::Fmt;
 
 use super::{finish, hash_f32, value_row};
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Temperature {
     pub temperature: f32,
     pub tint: f32,

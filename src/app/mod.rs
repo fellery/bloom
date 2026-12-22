@@ -173,6 +173,8 @@ pub enum Message {
         label: String,
         value: String,
     },
+    CopyEdits,
+    PasteEdits(String),
     CopyPath,
     OpenFileLocation,
     MoveToTrash,
@@ -534,6 +536,41 @@ impl App {
                 };
                 return tasks::copy_text(value, what);
             }
+            Message::CopyEdits => {
+                let n = self.program.modifiers.len();
+                if n == 0 {
+                    return Task::none();
+                }
+                let source = self.program.image_size().unwrap_or((1, 1));
+                return match crate::modifiers::stack_text::to_text(&self.program.modifiers, source)
+                {
+                    Ok(text) => {
+                        tasks::copy_text(text, format!("{n} edit{}", if n == 1 { "" } else { "s" }))
+                    }
+                    Err(e) => Task::done(Message::Copied(Err(e))),
+                };
+            }
+            Message::PasteEdits(text) => {
+                if self.program.image_size().is_none() {
+                    return Task::done(Message::Notify(Notification::warning(
+                        "Open an image to paste the edits onto.",
+                    )));
+                }
+                return match crate::modifiers::stack_text::from_text(&text) {
+                    Ok((stack, source)) => {
+                        let n = stack.len();
+                        Task::done(EditMsg::PasteStack(stack, source).into()).chain(Task::done(
+                            Message::Notify(Notification::info(format!(
+                                "Pasted {n} edit{}",
+                                if n == 1 { "" } else { "s" }
+                            ))),
+                        ))
+                    }
+                    Err(e) => Task::done(Message::Notify(Notification::error(format!(
+                        "Could not paste the edits: {e}"
+                    )))),
+                };
+            }
             Message::CopyPath => {
                 if let Some(path) = self.gallery.current() {
                     return tasks::copy_text(
@@ -866,6 +903,7 @@ impl App {
             Some(Action::RotateCw) => Task::done(Message::RotateCw),
             Some(Action::RotateCcw) => Task::done(Message::RotateCcw),
             Some(Action::MoveToTrash) => Task::done(Message::MoveToTrash),
+            Some(Action::CopyEdits) => Task::done(Message::CopyEdits),
             Some(Action::FlipHorizontal) => Task::done(Message::FlipHorizontal),
             Some(Action::FlipVertical) => Task::done(Message::FlipVertical),
             Some(Action::ToolSelect) => Task::done(EditMsg::SelectTool(Tool::Select).into()),
@@ -1351,6 +1389,53 @@ mod tests {
         );
         assert!(down(Code::Minus, ctrl));
         assert!(!up(Code::Equal, keyboard::Modifiers::ALT));
+    }
+
+    #[test]
+    fn pasted_edits_keep_their_framing_on_another_size_and_undo() {
+        use crate::modifiers::kinds::{Crop, Exposure};
+        use crate::modifiers::{Modifier, ModifierKind, stack_text};
+        let stack = vec![
+            Modifier::new(ModifierKind::Exposure(Exposure { exposure: 0.5 })),
+            Modifier::new(ModifierKind::Crop(Crop {
+                x: 100.0,
+                y: 75.0,
+                width: 200.0,
+                height: 150.0,
+            })),
+        ];
+        let text = stack_text::to_text(&stack, (400, 300)).unwrap();
+
+        let mut app = app();
+        let refused = messages(app.update(Message::PasteEdits(text.clone())));
+        assert!(matches!(&refused[..], [Message::Notify(_)]), "{refused:?}");
+        assert!(app.program.modifiers.is_empty());
+
+        let dir = folder("paste", &["a.png"]);
+        open(&mut app, dir.join("a.png"), image(800, 600));
+        let _ = app.update(EditMsg::Add(crate::modifiers::ModifierType::Invert).into());
+        let _ = app.update(EditMsg::SelectTool(Tool::Select).into());
+        for msg in messages(app.update(Message::PasteEdits(text))) {
+            let _ = app.update(msg);
+        }
+        assert_eq!(app.program.modifiers.len(), 2);
+        assert_eq!(
+            app.program.crop_overlay_rect(1),
+            Some((200.0, 150.0, 400.0, 300.0)),
+            "the crop kept its pixels instead of its framing"
+        );
+        let _ = app.update(EditMsg::Undo.into());
+        assert!(
+            matches!(
+                app.program.modifiers[..],
+                [Modifier {
+                    kind: ModifierKind::Invert(_),
+                    ..
+                }]
+            ),
+            "undo did not bring back the stack the paste replaced"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

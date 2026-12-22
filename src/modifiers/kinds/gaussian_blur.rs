@@ -13,7 +13,8 @@ use super::{finish, hash_f32, number_row};
 
 const MAX_RADIUS: f32 = 500.0;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct GaussianBlur {
     pub radius: f32,
 }

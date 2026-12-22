@@ -285,14 +285,19 @@ impl ViewProgram {
     }
 
     fn crop_fractions(&self) -> Vec<Option<[f32; 4]>> {
-        (0..self.modifiers.len())
-            .map(|i| {
-                let (x, y, w, h) = self.crop_overlay_rect(i)?;
-                let (iw, ih) = self.stage_input_size(i)?;
-                let (iw, ih) = (iw as f32, ih as f32);
-                Some([x / iw, y / ih, w / iw, h / ih])
-            })
-            .collect()
+        match self.image_size() {
+            Some((w, h)) => crop_fractions_of(&self.modifiers, ImageSpec::new(w, h)),
+            None => vec![None; self.modifiers.len()],
+        }
+    }
+
+    /// Replaces the stack with one built on an image of `source` size, keeping
+    /// each crop's framing rather than its pixel rect.
+    pub fn paste_stack(&mut self, stack: Vec<Modifier>, source: (u32, u32)) {
+        let framing = crop_fractions_of(&stack, ImageSpec::new(source.0, source.1));
+        self.modifiers = Arc::new(stack);
+        self.reframe_crops(&framing);
+        self.mark_dirty();
     }
 
     fn reframe_crops(&mut self, fractions: &[Option<[f32; 4]>]) {
@@ -1609,6 +1614,19 @@ impl Program<Message> for ViewProgram {
 }
 
 const HISTOGRAM_PRERENDER_PIXELS: usize = HISTOGRAM_TARGET_SAMPLES * 16;
+
+fn crop_fractions_of(stack: &[Modifier], src: ImageSpec) -> Vec<Option<[f32; 4]>> {
+    let inputs = stage_inputs(src, stack);
+    stack
+        .iter()
+        .zip(inputs)
+        .map(|(m, input)| {
+            let (x, y, w, h) = m.kind.as_crop()?.rect_in(input);
+            let (iw, ih) = (input.w.max(1) as f32, input.h.max(1) as f32);
+            Some([x / iw, y / ih, w / iw, h / ih])
+        })
+        .collect()
+}
 
 fn chain_survives_prescale(modifiers: &[Modifier]) -> bool {
     use crate::modifiers::ModifierKind;

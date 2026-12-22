@@ -203,6 +203,11 @@ pub fn view(ctx: ViewerCtx<'_>) -> Element<'_, Message> {
             ),
             menu_item_enabled("Copy Image", Message::CopyImage, has_media),
             menu_item_enabled("Copy File Path", Message::CopyPath, has_file),
+            menu_item_enabled(
+                "Copy Edits",
+                Message::CopyEdits,
+                has_media && !ctx.modifiers.is_empty()
+            ),
             menu_separator(),
             menu_item_enabled("Export", Message::ExportImage, has_media),
             menu_item_enabled(crate::app::MOVE_TO_TRASH, Message::MoveToTrash, has_file),

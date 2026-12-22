@@ -13,7 +13,8 @@ use crate::widgets::value_slider::Fmt;
 
 use super::{LUMA, color_row, finish, hash_f32, value_row};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Duotone {
     pub shadow: [f32; 3],
     pub highlight: [f32; 3],

@@ -22,7 +22,7 @@ use super::{finish, hash_f32, picker_row, value_row};
 
 const MODES: [(bool, &str); 2] = [(false, "Brush"), (true, "Eraser")];
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Stroke {
     pub points: Vec<[f32; 2]>,
     pub size: f32,
@@ -61,7 +61,8 @@ impl Stroke {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Drawing {
     pub opacity: f32,
     pub size: f32,

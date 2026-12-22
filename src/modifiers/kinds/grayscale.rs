@@ -13,7 +13,8 @@ use crate::widgets::value_slider::Fmt;
 
 use super::{LUMA, finish, hash_f32, value_row};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Grayscale {
     pub amount: f32,
 }

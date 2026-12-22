@@ -63,6 +63,7 @@ pub enum Action {
     CopyImage,
     ExportImage,
     MoveToTrash,
+    CopyEdits,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +138,7 @@ impl Action {
             Self::CopyImage => "Copy image".into(),
             Self::ExportImage => "Export image".into(),
             Self::MoveToTrash => crate::app::MOVE_TO_TRASH.into(),
+            Self::CopyEdits => "Copy edits".into(),
         }
     }
 
@@ -183,6 +185,7 @@ impl Action {
             Self::CopyImage => "Copy the current image to the clipboard",
             Self::ExportImage => "Export the current image to a file",
             Self::MoveToTrash => "Delete the file on show, recoverably, and show the next one",
+            Self::CopyEdits => "Copy the edit stack as text; paste it onto any image with Ctrl+V",
         }
     }
 
@@ -195,7 +198,8 @@ impl Action {
             | Self::OpenMedia
             | Self::CopyImage
             | Self::ExportImage
-            | Self::MoveToTrash => KeyCategory::Navigation,
+            | Self::MoveToTrash
+            | Self::CopyEdits => KeyCategory::Navigation,
             Self::RotateCw
             | Self::RotateCcw
             | Self::FlipHorizontal
@@ -246,6 +250,7 @@ impl Action {
             Action::PasteFromClipboard,
             Action::ExportImage,
             Action::MoveToTrash,
+            Action::CopyEdits,
             Action::RotateCw,
             Action::RotateCcw,
             Action::FlipHorizontal,
@@ -638,6 +643,7 @@ impl Default for Keymap {
         m.insert(Action::CopyImage, c(key::Code::KeyC));
         m.insert(Action::ExportImage, c(key::Code::KeyE));
         m.insert(Action::MoveToTrash, n(key::Code::Delete));
+        m.insert(Action::CopyEdits, cs(key::Code::KeyC));
         let digit_codes = [
             key::Code::Digit1,
             key::Code::Digit2,
@@ -742,6 +748,7 @@ pub(crate) struct KeymapFile {
     pub copy_image: Option<String>,
     pub export_image: Option<String>,
     pub move_to_trash: Option<String>,
+    pub copy_edits: Option<String>,
 }
 
 impl From<&Keymap> for KeymapFile {
@@ -804,6 +811,7 @@ impl From<&Keymap> for KeymapFile {
             copy_image: bind(Action::CopyImage),
             export_image: bind(Action::ExportImage),
             move_to_trash: bind(Action::MoveToTrash),
+            copy_edits: bind(Action::CopyEdits),
         }
     }
 }
@@ -861,6 +869,7 @@ impl From<KeymapFile> for Keymap {
             (f.copy_image, Action::CopyImage),
             (f.export_image, Action::ExportImage),
             (f.move_to_trash, Action::MoveToTrash),
+            (f.copy_edits, Action::CopyEdits),
         ];
         let mut bindings: HashMap<Action, KeyBinding> = HashMap::new();
         let mut defaulted = Vec::new();

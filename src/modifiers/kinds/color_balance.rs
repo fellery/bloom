@@ -13,7 +13,8 @@ use crate::widgets::value_slider::{Fmt, Track};
 
 use super::{finish, gradient_row, hash_f32};
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ColorBalance {
     pub cyan_red: f32,
     pub magenta_green: f32,

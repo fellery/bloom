@@ -21,7 +21,8 @@ use super::{finish, value_row};
 
 pub const MIN_SPAN: Duration = Duration::from_millis(1);
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Trim {
     pub start: Duration,
     pub end: Option<Duration>,

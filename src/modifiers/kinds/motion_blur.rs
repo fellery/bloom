@@ -18,7 +18,8 @@ pub fn motion_blur_samples(distance: f32) -> u32 {
     (distance.abs().round() as u32).clamp(2, 128)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct MotionBlur {
     pub angle: f32,
     pub distance: f32,

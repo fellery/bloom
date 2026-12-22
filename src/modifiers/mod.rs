@@ -15,6 +15,7 @@ pub mod kinds;
 pub mod pixel_sort;
 pub mod plan;
 pub mod roi;
+pub mod stack_text;
 pub mod text_raster;
 pub mod text_render;
 mod types;

@@ -15,7 +15,7 @@
     "title": "Editing",
     "section": "Using bloom",
     "url": "editing.html",
-    "text": "editing non-destructive modifier stack add reorder drag remove retune reset compare original before after hold backslash double-click reset default compound undo redo history eraser erase strokes eyedropper pick color alt-click ctrl z y edit panel toggle e on-canvas tools select crop nudge arrows ratio reset draw text brush size preview is export never touch file ctrl scroll adjust value escape restore shift keep proportions aspect ratio ctrl from center enter apply esc cancel stop typing new text box click word jump line up down"
+    "text": "editing non-destructive modifier stack add reorder drag remove retune reset compare original before after hold backslash double-click reset default compound copy paste edits stack settings ctrl shift c undo redo history eraser erase strokes eyedropper pick color alt-click ctrl z y edit panel toggle e on-canvas tools select crop nudge arrows ratio reset draw text brush size preview is export never touch file ctrl scroll adjust value escape restore shift keep proportions aspect ratio ctrl from center enter apply esc cancel stop typing new text box click word jump line up down"
   },
   {
     "title": "Info panel",
@@ -39,13 +39,13 @@
     "title": "Keyboard shortcuts",
     "section": "Reference",
     "url": "shortcuts.html",
-    "text": "keyboard shortcuts rebindable preferences navigation next previous image toggle fullscreen open media copy paste export delete recycle bin trash tools select crop draw text undo redo brush eraser x brush size playback play pause frame first last mute view show original before after compare zoom in out plus minus numpad cursor fit to viewport focus zoom entry ui scale rotate cw ccw flip mirror horizontal vertical toggle info panel edit panel checkerboard pixel grid bottom bar ctrl space home end escape esc enter apply cancel crop nudge arrows ratio aspect square 1:1 4:5 16:9 reset leave fullscreen close menu stop typing"
+    "text": "keyboard shortcuts rebindable preferences navigation next previous image toggle fullscreen open media copy paste edits stack export delete recycle bin trash tools select crop draw text undo redo brush eraser x brush size playback play pause frame first last mute view show original before after compare zoom in out plus minus numpad cursor fit to viewport focus zoom entry ui scale rotate cw ccw flip mirror horizontal vertical toggle info panel edit panel checkerboard pixel grid bottom bar ctrl space home end escape esc enter apply cancel crop nudge arrows ratio aspect square 1:1 4:5 16:9 reset leave fullscreen close menu stop typing"
   },
   {
     "title": "Mouse",
     "section": "Reference",
     "url": "mouse.html",
-    "text": "mouse gestures back forward side buttons previous next image zoom in out scroll double-click fit 100% actual size pan drag middle-drag space open a file drag and drop context menu right-click right-click menu open file location copy color copy image copy file path export move to recycle bin trash delete toggle bottom bar copy pixel position coordinates ctrl scroll adjust value alt-click pick color eyedropper brush text"
+    "text": "mouse gestures back forward side buttons previous next image zoom in out scroll double-click fit 100% actual size pan drag middle-drag space open a file drag and drop context menu right-click right-click menu open file location copy color copy image copy file path copy edits export move to recycle bin trash delete toggle bottom bar copy pixel position coordinates ctrl scroll adjust value alt-click pick color eyedropper brush text"
   },
   {
     "title": "Supported formats",

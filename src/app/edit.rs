@@ -99,6 +99,7 @@ pub enum EditMsg {
     AddTextAt(f32, f32),
     ResetModifier(usize),
     PickColor(usize, f32, f32),
+    PasteStack(Vec<Modifier>, (u32, u32)),
     Undo,
     Redo,
 }
@@ -586,6 +587,13 @@ fn update_inner(
                 _ => return Task::none(),
             };
             return update_inner(state, program, timed, EditMsg::Update(i, param));
+        }
+        EditMsg::PasteStack(stack, source) => {
+            let _ = update_inner(state, program, timed, EditMsg::SelectTool(Tool::Select));
+            state.active = None;
+            state.tool_crop = None;
+            state.crop_before = None;
+            program.paste_stack(stack, source);
         }
         EditMsg::Undo | EditMsg::Redo => {}
     }

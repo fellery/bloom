@@ -14,7 +14,8 @@ use crate::widgets::value_slider::{Fmt, Track};
 
 use super::{finish, gradient_row, hash_f32, value_row};
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct HueSaturation {
     pub hue: f32,
     pub saturation: f32,

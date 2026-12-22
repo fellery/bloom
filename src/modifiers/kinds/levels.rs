@@ -14,7 +14,8 @@ use crate::widgets::value_slider::Fmt;
 
 use super::{finish, hash_f32, value_row};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Levels {
     pub shadows: f32,
     pub midtones: f32,

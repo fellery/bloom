@@ -13,7 +13,8 @@ use crate::widgets::value_slider::Fmt;
 
 use super::{finish, value_row};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Posterize {
     pub levels: u32,
 }

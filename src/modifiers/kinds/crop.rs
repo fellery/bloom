@@ -69,7 +69,8 @@ pub fn fit_aspect(rect: [f32; 4], aspect: f32, img_w: f32, img_h: f32) -> [f32; 
     [nx, ny, nw, nh]
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Crop {
     pub x: f32,
     pub y: f32,

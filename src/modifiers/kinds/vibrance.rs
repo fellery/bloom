@@ -14,7 +14,8 @@ use crate::widgets::value_slider::Fmt;
 
 use super::{LUMA, finish, hash_f32, value_row};
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Vibrance {
     pub vibrance: f32,
     pub saturation: f32,

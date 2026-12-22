@@ -35,13 +35,13 @@ use crate::widgets::value_slider::Fmt;
 
 use super::{finish, hash_f32, picker_row, toggle_row, value_row};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ResizeMode {
     Pixels,
     Percent,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ResizeFilter {
     Nearest,
     Bilinear,
@@ -72,7 +72,8 @@ impl ResizeFilter {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Resize {
     pub mode: ResizeMode,
     pub width: f32,

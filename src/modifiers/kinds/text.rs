@@ -42,7 +42,8 @@ fn entry_row<'a>(
     .into()
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Text {
     pub content: String,
     pub font: String,

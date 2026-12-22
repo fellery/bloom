@@ -204,11 +204,17 @@ pub trait ModifierImpl {
     fn view(&self, index: usize, ctx: ViewCtx) -> Element<'_, Message>;
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Modifier {
     pub kind: ModifierKind,
+    #[serde(default = "enabled_by_default")]
     pub enabled: bool,
+    #[serde(skip)]
     pub expanded: bool,
+}
+
+fn enabled_by_default() -> bool {
+    true
 }
 
 impl Modifier {
@@ -276,7 +282,7 @@ macro_rules! define_modifiers {
             }
         }
 
-        #[derive(Debug, Clone)]
+        #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
         pub enum ModifierKind {
             $($variant($variant),)*
         }
