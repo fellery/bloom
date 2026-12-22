@@ -35,6 +35,10 @@
 //! crop still covering the whole frame, it is removed: it does nothing, and as
 //! a fixed pixel size it would cut the image back if an earlier resize later
 //! grew it.
+//!
+//! The Draw and Text tools each need an enabled layer to work on. When an edit
+//! removes or disables the last one, the tool falls back to Select rather than
+//! staying selected with nothing to draw into.
 
 use iced::Task;
 
@@ -102,11 +106,27 @@ pub fn update(
     let shown_before = program.effective_display_size();
     let task = update_inner(state, program, timed, msg);
     drop_untouched_tool_crop(state, program);
+    leave_a_tool_with_no_layer(state, program);
     program.selected_modifier = state.active;
     if program.effective_display_size() != shown_before {
         program.fit();
     }
     task
+}
+
+fn leave_a_tool_with_no_layer(state: &mut EditState, program: &ViewProgram) {
+    let wants: fn(&ModifierKind) -> bool = match state.selected_tool {
+        Tool::Draw => |k| matches!(k, ModifierKind::Drawing(_)),
+        Tool::Text => |k| matches!(k, ModifierKind::Text(_)),
+        _ => return,
+    };
+    if !program
+        .modifiers
+        .iter()
+        .any(|m| m.enabled && wants(&m.kind))
+    {
+        state.selected_tool = Tool::Select;
+    }
 }
 
 fn drop_untouched_tool_crop(state: &mut EditState, program: &mut ViewProgram) {
@@ -526,6 +546,36 @@ mod fit_on_resize_tests {
             ImageSpec::new(100, 80),
             "the second crop takes 100x80 of the 400x300 the first produced"
         );
+    }
+
+    #[test]
+    fn removing_or_hiding_the_last_layer_puts_the_tool_down() {
+        for (tool, hide) in [
+            (Tool::Draw, false),
+            (Tool::Draw, true),
+            (Tool::Text, false),
+            (Tool::Text, true),
+        ] {
+            let mut p = program_with_resize();
+            p.modifiers_mut().clear();
+            let mut st = EditState::default();
+            let _ = update(&mut st, &mut p, false, EditMsg::SelectTool(tool.clone()));
+            assert_eq!(st.selected_tool, tool);
+
+            let msg = if hide {
+                EditMsg::ToggleEnabled(0)
+            } else {
+                EditMsg::Remove(0)
+            };
+            let _ = update(&mut st, &mut p, false, msg);
+            assert_eq!(
+                st.selected_tool,
+                Tool::Select,
+                "{tool:?} stayed selected after its only layer was {}, so \
+                 the canvas silently ignores every click",
+                if hide { "hidden" } else { "removed" }
+            );
+        }
     }
 
     #[test]
