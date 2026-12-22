@@ -1016,16 +1016,23 @@ impl XcfPlacement {
 }
 
 fn ghostscript(bin: &str) -> std::process::Command {
-    #[allow(unused_mut)]
     let mut command = std::process::Command::new(bin);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    hide_console(&mut command);
     command
 }
+
+// Split out rather than a cfg block inside ghostscript: with the block
+// compiled away, the body reads `let command = ...; command`, which clippy's
+// let_and_return rejects on every platform but Windows.
+#[cfg(windows)]
+fn hide_console(command: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn hide_console(_command: &mut std::process::Command) {}
 
 fn eps_args(out: &Path, input: &Path) -> Vec<std::ffi::OsString> {
     let mut output = std::ffi::OsString::from("-sOutputFile=");
