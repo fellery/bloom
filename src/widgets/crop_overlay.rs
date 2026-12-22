@@ -48,6 +48,7 @@ enum Handle {
 
 struct DragState {
     handle: Handle,
+    screen_handle: Handle,
     start_cursor_uv: Vec2,
     start_rect: [f32; 4],
 }
@@ -153,6 +154,10 @@ impl CropOverlay {
     }
 
     fn hit_handle(&self, local: Vec2) -> Handle {
+        Self::remap_handle(self.hit_screen_handle(local), self.program.rotation())
+    }
+
+    fn hit_screen_handle(&self, local: Vec2) -> Handle {
         let Some((tl, br)) = self.crop_screen() else {
             return Handle::Outside;
         };
@@ -172,13 +177,40 @@ impl CropOverlay {
         let reach = HANDLE_HIT.min((br - tl).abs().min_element() / 3.0);
         for (h, hx, hy) in candidates {
             if (local - vec2(hx, hy)).length() <= reach {
-                return Self::remap_handle(h, self.program.rotation());
+                return h;
             }
         }
-        if local.x >= tl.x && local.x <= br.x && local.y >= tl.y && local.y <= br.y {
+        let edge = reach * 0.5;
+        let along_x = local.x >= tl.x && local.x <= br.x;
+        let along_y = local.y >= tl.y && local.y <= br.y;
+        if along_x && (local.y - tl.y).abs() <= edge {
+            return Handle::TC;
+        }
+        if along_x && (local.y - br.y).abs() <= edge {
+            return Handle::BC;
+        }
+        if along_y && (local.x - tl.x).abs() <= edge {
+            return Handle::ML;
+        }
+        if along_y && (local.x - br.x).abs() <= edge {
+            return Handle::MR;
+        }
+        if along_x && along_y {
             return Handle::Inside;
         }
         Handle::Outside
+    }
+
+    fn cursor_for(screen_handle: Handle, dragging: bool) -> mouse::Interaction {
+        match screen_handle {
+            Handle::TL | Handle::BR => mouse::Interaction::ResizingDiagonallyDown,
+            Handle::TR | Handle::BL => mouse::Interaction::ResizingDiagonallyUp,
+            Handle::TC | Handle::BC => mouse::Interaction::ResizingVertically,
+            Handle::ML | Handle::MR => mouse::Interaction::ResizingHorizontally,
+            Handle::Inside if dragging => mouse::Interaction::Grabbing,
+            Handle::Inside => mouse::Interaction::Grab,
+            Handle::Outside => mouse::Interaction::Crosshair,
+        }
     }
 
     fn current_rect(&self) -> [f32; 4] {
@@ -443,7 +475,8 @@ impl Widget<Message, Theme, Renderer> for CropOverlay {
         match mouse_event {
             mouse::Event::ButtonPressed(mouse::Button::Left) => {
                 let Some(local) = local else { return };
-                let handle = self.hit_handle(local);
+                let screen_handle = self.hit_screen_handle(local);
+                let handle = Self::remap_handle(screen_handle, self.program.rotation());
                 let iw = self.img_w.max(1.0);
                 let ih = self.img_h.max(1.0);
                 let start_uv = self
@@ -452,6 +485,7 @@ impl Widget<Message, Theme, Renderer> for CropOverlay {
                     .unwrap_or(vec2(self.x / iw, self.y / ih));
                 state.drag = Some(DragState {
                     handle,
+                    screen_handle,
                     start_cursor_uv: start_uv,
                     start_rect: [self.x, self.y, self.w, self.h],
                 });
@@ -613,19 +647,12 @@ impl Widget<Message, Theme, Renderer> for CropOverlay {
             return nav;
         }
         if let Some(drag) = &state.drag {
-            return match drag.handle {
-                Handle::Inside => mouse::Interaction::Grabbing,
-                _ => mouse::Interaction::Crosshair,
-            };
+            return Self::cursor_for(drag.screen_handle, true);
         }
         let Some(local) = cursor.position_in(layout.bounds()).map(|p| vec2(p.x, p.y)) else {
             return mouse::Interaction::None;
         };
-        match self.hit_handle(local) {
-            Handle::Inside => mouse::Interaction::Grab,
-            Handle::Outside => mouse::Interaction::None,
-            _ => mouse::Interaction::Crosshair,
-        }
+        Self::cursor_for(self.hit_screen_handle(local), false)
     }
 }
 
@@ -670,6 +697,68 @@ mod tests {
                 want,
                 "dragging the crop by {by:?} changed its size instead of \
                  stopping it at the image border"
+            );
+        }
+    }
+
+    fn overlay(rect: [f32; 4], rotation: u8) -> CropOverlay {
+        let mut p = ViewProgram::default();
+        p.set_image(ImageData::new(
+            vec![0u8; (W * H * 4.0) as usize],
+            W as u32,
+            H as u32,
+        ));
+        p.set_base_rotation(rotation);
+        p.set_bounds(Rectangle::new(iced::Point::ORIGIN, Size::new(W, W)));
+        p.fit();
+        let [x, y, w, h] = rect;
+        CropOverlay::new(p, 0, x, y, w, h, W, H)
+    }
+
+    #[test]
+    fn an_edge_can_be_grabbed_anywhere_along_it() {
+        let o = overlay([50.0, 50.0, 300.0, 200.0], 0);
+        let (tl, br) = o.crop_screen().unwrap();
+        let quarter = tl.x + (br.x - tl.x) * 0.25;
+        assert_eq!(o.hit_handle(vec2(quarter, tl.y + 2.0)), Handle::TC);
+        assert_eq!(o.hit_handle(vec2(quarter, br.y - 2.0)), Handle::BC);
+        let quarter_y = tl.y + (br.y - tl.y) * 0.25;
+        assert_eq!(o.hit_handle(vec2(tl.x - 2.0, quarter_y)), Handle::ML);
+        assert_eq!(o.hit_handle(vec2(br.x + 2.0, quarter_y)), Handle::MR);
+        assert_eq!(o.hit_handle(vec2(quarter, quarter_y)), Handle::Inside);
+        assert_eq!(o.hit_handle(vec2(quarter, tl.y - 30.0)), Handle::Outside);
+    }
+
+    #[test]
+    fn the_cursor_shows_which_way_a_handle_resizes_on_screen() {
+        use mouse::Interaction as I;
+        for rotation in 0..4 {
+            let o = overlay([50.0, 50.0, 300.0, 200.0], rotation);
+            let (tl, br) = o.crop_screen().unwrap();
+            let mid = (tl + br) * 0.5;
+            let at = |p: Vec2| CropOverlay::cursor_for(o.hit_screen_handle(p), false);
+            assert_eq!(at(tl), I::ResizingDiagonallyDown, "rotation {rotation}");
+            assert_eq!(at(br), I::ResizingDiagonallyDown, "rotation {rotation}");
+            assert_eq!(
+                at(vec2(br.x, tl.y)),
+                I::ResizingDiagonallyUp,
+                "rotation {rotation}"
+            );
+            assert_eq!(
+                at(vec2(mid.x, tl.y)),
+                I::ResizingVertically,
+                "rotation {rotation}"
+            );
+            assert_eq!(
+                at(vec2(tl.x, mid.y)),
+                I::ResizingHorizontally,
+                "rotation {rotation}"
+            );
+            assert_eq!(at(mid), I::Grab, "rotation {rotation}");
+            assert_eq!(
+                at(tl - vec2(30.0, 30.0)),
+                I::Crosshair,
+                "rotation {rotation}"
             );
         }
     }
