@@ -358,12 +358,21 @@ impl ViewProgram {
 
     pub fn rotate(&mut self) {
         self.rotation = (self.rotation + 1) % 4;
-        self.fit();
+        self.after_rotate(vec2(self.offset.y, -self.offset.x));
     }
 
     pub fn rotate_ccw(&mut self) {
         self.rotation = (self.rotation + 3) % 4;
-        self.fit();
+        self.after_rotate(vec2(-self.offset.y, self.offset.x));
+    }
+
+    fn after_rotate(&mut self, offset: Vec2) {
+        if self.fit_active {
+            self.fit();
+        } else {
+            self.offset = offset;
+            self.clamp_offset();
+        }
     }
 
     pub fn pan(&mut self, delta: Vec2) {
@@ -3095,6 +3104,43 @@ mod document_size_tests {
         ));
         assert!(matches!(press(Button::Middle), Some(Message::PanStarted)));
         assert!(matches!(press(Button::Middle), Some(Message::PanStarted)));
+    }
+
+    #[test]
+    fn rotating_keeps_the_zoom_and_the_pixel_at_the_center() {
+        let mut p = program(vec![], 1600, 1200);
+        p.set_bounds(bounds(400.0, 300.0));
+        p.set_scale(2.0, vec2(60.0, 220.0));
+        let center = p.viewport_center();
+        let before = p.screen_to_image_coords(center).unwrap();
+        for (turn, cw) in [(1, true), (2, true), (3, false), (4, false)] {
+            if cw {
+                p.rotate();
+            } else {
+                p.rotate_ccw();
+            }
+            assert!(
+                (p.zoom() - 2.0).abs() < 1e-6,
+                "turn {turn}: zoom {}",
+                p.zoom()
+            );
+            let after = p.screen_to_image_coords(center).unwrap();
+            assert!(
+                (after - before).length() < 1.0,
+                "turn {turn}: the pixel at the center moved from {before:?} to {after:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rotating_a_fitted_image_refits_it() {
+        let mut p = program(vec![], 1600, 800);
+        p.set_bounds(bounds(800.0, 400.0));
+        p.fit();
+        assert!((p.zoom() - 0.5).abs() < 1e-6, "got {}", p.zoom());
+        p.rotate();
+        assert!(p.fit_active());
+        assert!((p.zoom() - 0.25).abs() < 1e-6, "got {}", p.zoom());
     }
 
     #[test]
