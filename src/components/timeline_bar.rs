@@ -18,7 +18,9 @@ use crate::app::{EditMsg, Message, Speed, TransportMsg, cycle_speed, speed_label
 use crate::keybinds::{Action, Keymap};
 use crate::modifiers::ModifierParam;
 use crate::styles::{BAR_HEIGHT, PAD, bar_style};
-use crate::ui::{format_duration, format_duration_of, svg_button, with_tooltip, with_tooltip_key};
+use crate::ui::{
+    format_duration, format_duration_of, svg_button, with_tooltip_key, with_tooltip_keys,
+};
 use crate::widgets::timeline::{Timeline, TrimEdge};
 use crate::widgets::value_slider::{Fmt, ValueSlider};
 
@@ -132,7 +134,7 @@ pub fn view<'a>(
             }
         });
 
-    let speed_picker = with_tooltip(
+    let speed_picker = with_tooltip_keys(
         mouse_area(
             button(
                 text(speed_label(speed))
@@ -160,8 +162,10 @@ pub fn view<'a>(
                 Message::Noop
             }
         }),
-        "Playback speed: click for faster, right-click for slower",
+        "Playback speed",
         Position::Top,
+        keymap,
+        &[Action::SpeedDown, Action::SpeedUp],
     );
 
     let mut bar = row![controls, timeline, label_widget, speed_picker]

@@ -116,18 +116,37 @@ pub fn with_tooltip_key<'a>(
     keymap: &Keymap,
     action: Action,
 ) -> Element<'a, Message> {
-    let chip = keymap.binding_for(&action).map(|kb| {
-        container(text(kb.display_pretty()).size(11))
-            .padding([2.0, 5.0])
-            .style(key_chip_container_style)
-    });
+    with_tooltip_keys(content, label, position, keymap, &[action])
+}
 
-    let body: Element<'a, Message> = match chip {
-        Some(chip) => row![text(label.to_string()).size(12), chip]
-            .spacing(PAD * 1.5)
-            .align_y(Vertical::Center)
-            .into(),
-        None => text(label.to_string()).size(12).into(),
+pub fn with_tooltip_keys<'a>(
+    content: impl Into<Element<'a, Message>>,
+    label: impl ToString,
+    position: Position,
+    keymap: &Keymap,
+    actions: &[Action],
+) -> Element<'a, Message> {
+    let chips: Vec<Element<'a, Message>> = actions
+        .iter()
+        .filter_map(|action| keymap.binding_for(action))
+        .map(|kb| {
+            container(text(kb.display_pretty()).size(11))
+                .padding([2.0, 5.0])
+                .style(key_chip_container_style)
+                .into()
+        })
+        .collect();
+
+    let body: Element<'a, Message> = if chips.is_empty() {
+        text(label.to_string()).size(12).into()
+    } else {
+        row![
+            text(label.to_string()).size(12),
+            iced::widget::Row::with_children(chips).spacing(PAD * 0.5)
+        ]
+        .spacing(PAD * 1.5)
+        .align_y(Vertical::Center)
+        .into()
     };
 
     tooltip(
