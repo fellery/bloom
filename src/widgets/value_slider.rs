@@ -4,6 +4,9 @@
 //! number shown matches the quantity rather than the raw float. Track decides
 //! whether the groove is a plain fill or a gradient, which lets a hue or
 //! channel slider show the value it is selecting.
+//! A plain fill grows from zero when the range spans it, marked by two ticks,
+//! so a parameter at its neutral 0 reads as empty rather than half full, and
+//! a negative value fills leftward from the mark.
 //!
 //! The value is editable as text as well as by dragging, so setting an exact
 //! number does not mean landing the cursor on one pixel.
@@ -90,6 +93,8 @@ static HUE_STOPS: [(f32, Color); 7] = [
 static CYAN_RED: [(f32, Color); 2] = [(0.0, rgb(0.0, 0.8, 0.9)), (1.0, rgb(0.95, 0.15, 0.15))];
 static MAGENTA_GREEN: [(f32, Color); 2] = [(0.0, rgb(0.9, 0.1, 0.8)), (1.0, rgb(0.1, 0.8, 0.2))];
 static YELLOW_BLUE: [(f32, Color); 2] = [(0.0, rgb(0.95, 0.85, 0.1)), (1.0, rgb(0.15, 0.3, 0.95))];
+
+const ZERO_TICK: f32 = 3.0;
 
 #[derive(Debug, Clone, Copy)]
 pub enum Track {
@@ -203,6 +208,16 @@ impl<Message> ValueSlider<Message> {
         } else {
             clamped
         }
+    }
+
+    fn anchor(&self) -> Option<f32> {
+        (self.min < 0.0 && self.max > 0.0).then(|| -self.min / (self.max - self.min))
+    }
+
+    fn fill_span(&self) -> (f32, f32) {
+        let at = self.fraction();
+        let from = self.anchor().unwrap_or(0.0);
+        (from.min(at), from.max(at))
     }
 
     fn fraction(&self) -> f32 {
@@ -499,12 +514,32 @@ where
 
         match self.track {
             Track::Fill => {
-                let fill_w = (bounds.width * self.fraction()).round();
-                if fill_w > 0.0 {
+                let (from, to) = self.fill_span();
+                let x0 = (bounds.x + bounds.width * from).round();
+                let x1 = (bounds.x + bounds.width * to).round();
+                if let Some(anchor) = self.anchor() {
+                    let x = (bounds.x + bounds.width * anchor).round();
+                    for y in [bounds.y, bounds.y + bounds.height - ZERO_TICK] {
+                        renderer.fill_quad(
+                            Quad {
+                                bounds: Rectangle {
+                                    x,
+                                    y,
+                                    width: crate::styles::HAIRLINE,
+                                    height: ZERO_TICK,
+                                },
+                                ..Quad::default()
+                            },
+                            Background::Color(crate::styles::line_strong(theme).scale_alpha(2.0)),
+                        );
+                    }
+                }
+                if x1 > x0 {
                     renderer.fill_quad(
                         Quad {
                             bounds: Rectangle {
-                                width: fill_w,
+                                x: x0,
+                                width: x1 - x0,
                                 ..bounds
                             },
                             border: Border {
@@ -721,6 +756,21 @@ mod tests {
 
     fn exposure(value: f32) -> ValueSlider<f32> {
         ValueSlider::new(value, -5.0..=5.0, |v| v).step(0.01)
+    }
+
+    #[test]
+    fn a_range_across_zero_fills_from_zero_and_one_above_it_from_the_left() {
+        assert_eq!(
+            exposure(0.0).fill_span(),
+            (0.5, 0.5),
+            "neutral is not empty"
+        );
+        assert_eq!(exposure(2.5).fill_span(), (0.5, 0.75));
+        assert_eq!(exposure(-5.0).fill_span(), (0.0, 0.5));
+        let size = |v| ValueSlider::new(v, 0.0..=1.0, |v| v);
+        assert_eq!(size(0.25).fill_span(), (0.0, 0.25));
+        let lopsided = |v| ValueSlider::new(v, -1.0..=3.0, |v| v);
+        assert_eq!(lopsided(0.0).fill_span(), (0.25, 0.25));
     }
 
     #[test]
