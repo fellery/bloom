@@ -267,8 +267,7 @@ video {
   width: 32px;
   padding: 0;
 }
-.iconlink svg,
-.theme-toggle svg {
+.iconlink svg {
   width: 18px;
   height: 18px;
   fill: currentColor;
@@ -280,12 +279,76 @@ video {
   background: none;
   cursor: pointer;
 }
-.theme-toggle .moon,
-:root[data-theme='light'] .theme-toggle .sun {
-  display: none;
+
+/* The toggle shows the current theme: a sun in light, a moon in dark. The
+   moon is the sun's disc grown and cut by a shadow circle that slides in
+   through the mask, while the rays turn away and fade. */
+.theme-toggle svg {
+  width: 20px;
+  height: 20px;
+  overflow: visible;
+  --ease: cubic-bezier(0.45, 0, 0.2, 1);
 }
-:root[data-theme='light'] .theme-toggle .moon {
-  display: block;
+.theme-toggle .disc {
+  r: 5px;
+  transition: r 0.5s var(--ease);
+}
+.theme-toggle .shadow {
+  cx: 30px;
+  cy: -6px;
+  r: 8.8px;
+  transition:
+    cx 0.5s var(--ease),
+    cy 0.5s var(--ease);
+}
+.theme-toggle .rays {
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  transform-box: view-box;
+  transform-origin: 12px 12px;
+  transition:
+    transform 0.5s var(--ease),
+    opacity 0.3s var(--ease) 0.15s;
+}
+:root:not([data-theme='light']) .theme-toggle .disc {
+  r: 8px;
+}
+:root:not([data-theme='light']) .theme-toggle .shadow {
+  cx: 20px;
+  cy: 5.6px;
+}
+:root:not([data-theme='light']) .theme-toggle .rays {
+  opacity: 0;
+  transform: rotate(-90deg);
+  transition:
+    transform 0.5s var(--ease),
+    opacity 0.15s var(--ease);
+}
+.theming .theme-toggle .disc {
+  transition: r 0.5s var(--ease) !important;
+}
+.theming .theme-toggle .shadow {
+  transition:
+    cx 0.5s var(--ease),
+    cy 0.5s var(--ease) !important;
+}
+.theming .theme-toggle .rays {
+  transition:
+    transform 0.5s var(--ease),
+    opacity 0.15s var(--ease) !important;
+}
+:root[data-theme='light'].theming .theme-toggle .rays {
+  transition:
+    transform 0.5s var(--ease),
+    opacity 0.3s var(--ease) 0.15s !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-toggle .disc,
+  .theme-toggle .shadow,
+  .theme-toggle .rays {
+    transition: none;
+  }
 }
 
 /* docs search */
