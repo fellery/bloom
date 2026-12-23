@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
 
       # bloom.exe compares its Cargo.toml version against release tags to
-      # decide whether an update exists, while the macOS bundle takes
+      # decide whether an update exists, while the macOS bundle (release-macos.yml) takes
       # CFBundleShortVersionString from the tag. A forgotten bump would ship a
       # build that offers itself as an update forever.
       - name: Cargo.toml version matches the tag
@@ -49,17 +49,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [linux, macos, windows]
+        os: [linux, windows]
         variant: [minimal, heif, full]
         include:
           - os: linux
             runner: ubuntu-24.04
             platform: linux-x86_64
             ext: tar.gz
-          - os: macos
-            runner: macos-latest
-            platform: macos-arm64
-            ext: dmg
           - os: windows
             runner: windows-latest
             platform: windows-x86_64
@@ -112,19 +108,6 @@ jobs:
             echo 'RUSTFLAGS=-C link-arg=-Wl,-rpath,$ORIGIN/lib -C link-arg=-Wl,--disable-new-dtags' >> "$GITHUB_ENV"
           fi
 
-      - name: Install dependencies (macOS)
-        if: matrix.os == 'macos'
-        env:
-          FEATURES: ${{ matrix.features }}
-        run: |
-          if [[ "$FEATURES" == *heif* ]]; then
-            brew install libheif dav1d
-          fi
-          if [[ "$FEATURES" == *av* ]]; then
-            brew install ffmpeg
-            echo "FFMPEG_DIR=$(brew --prefix ffmpeg)" >> "$GITHUB_ENV"
-          fi
-
       - name: Cache vcpkg packages (Windows)
         if: matrix.os == 'windows' && contains(matrix.features, 'heif')
         uses: actions/cache@v4
@@ -164,15 +147,6 @@ jobs:
             echo "FFMPEG_DIR=$extracted" >> $env:GITHUB_ENV
           }
 
-      # The macOS runner is arm64 only and arm64 macOS starts at 11.0, so the
-      # old 10.15 here did nothing. The runner is macos-latest rather than a
-      # pinned image: GitHub retired macos-14 outright, refusing every job, and
-      # this floor, not the image, is what decides who can run the build. Pinning the real floor keeps the value honest
-      # and leaves something correct to widen if an Intel job is ever added.
-      - name: Set macOS deployment target
-        if: matrix.os == 'macos'
-        run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> $GITHUB_ENV
-
       - name: Build
         run: cargo build --release ${{ matrix.features != '' && format('--features {0}', matrix.features) || '' }}
 
@@ -188,120 +162,6 @@ jobs:
             cp -a "$FFMPEG_DIR"/lib/*.so* dist/lib/
           fi
           tar -czf "$ARTIFACT" -C dist .
-
-      - name: Package (macOS)
-        if: matrix.os == 'macos'
-        shell: bash
-        env:
-          FEATURES: ${{ matrix.features }}
-        run: |
-          APP="bloom.app"
-          BINARY="$APP/Contents/MacOS/bloom"
-          FRAMEWORKS="$APP/Contents/Frameworks"
-          BREW_PREFIX="$(brew --prefix)"
-
-          # CFBundleShortVersionString must be plain numbers, so a candidate
-          # like 1.0.0-rc.1 is stamped 1.0.0.
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-            VERSION="${VERSION%%-*}"
-          else
-            VERSION="0.0.0"
-          fi
-
-          if [[ "$FEATURES" == *heif* ]]; then
-            HEIF_CONTENT='<string>public.heic</string><string>public.heif</string><string>public.avif</string>'
-            HEIF_EXT='<string>heic</string><string>heif</string><string>avif</string>'
-          else
-            HEIF_CONTENT=""
-            HEIF_EXT=""
-          fi
-
-          mkdir -p "$APP/Contents/MacOS" "$FRAMEWORKS"
-          cp target/release/bloom "$BINARY"
-
-          cat > "$APP/Contents/Info.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleExecutable</key><string>bloom</string>
-            <key>CFBundleIdentifier</key><string>rs.bloomview</string>
-            <key>CFBundleName</key><string>Bloom</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>$VERSION</string>
-            <key>NSHighResolutionCapable</key><true/>
-            <key>CFBundleDocumentTypes</key>
-            <array>
-              <dict>
-                <key>CFBundleTypeName</key><string>Image</string>
-                <key>CFBundleTypeRole</key><string>Viewer</string>
-                <key>LSHandlerRank</key><string>Alternate</string>
-                <key>LSItemContentTypes</key>
-                <array>
-                  <string>public.jpeg</string>
-                  <string>public.png</string>
-                  <string>com.compuserve.gif</string>
-                  <string>com.microsoft.bmp</string>
-                  <string>public.tiff</string>
-                  <string>public.svg-image</string>
-                  <string>com.adobe.photoshop</string>
-                  <string>public.webp</string>
-                </array>
-                <key>CFBundleTypeExtensions</key>
-                <array>
-                  <string>jpg</string><string>jpeg</string>
-                  <string>png</string><string>gif</string>
-                  <string>bmp</string><string>tif</string><string>tiff</string>
-                  <string>webp</string><string>svg</string><string>svgz</string>
-                  <string>psd</string><string>ico</string><string>tga</string>
-                  <string>dds</string>
-                </array>
-              </dict>
-              <dict>
-                <key>CFBundleTypeName</key><string>Image</string>
-                <key>CFBundleTypeRole</key><string>Viewer</string>
-                <key>LSHandlerRank</key><string>Default</string>
-                <key>LSItemContentTypes</key>
-                <array>
-                  $HEIF_CONTENT
-                </array>
-                <key>CFBundleTypeExtensions</key>
-                <array>
-                  $HEIF_EXT
-                  <string>jxl</string><string>qoi</string>
-                  <string>hdr</string><string>exr</string>
-                </array>
-              </dict>
-            </array>
-          </dict>
-          </plist>
-          EOF
-
-          bundle_dylib() {
-            local lib="$1"
-            local name
-            name="$(basename "$lib")"
-            [ -f "$FRAMEWORKS/$name" ] && return
-            cp "$lib" "$FRAMEWORKS/$name"
-            while IFS= read -r dep; do
-              install_name_tool -change "$dep" "@executable_path/../Frameworks/$(basename "$dep")" "$FRAMEWORKS/$name"
-              bundle_dylib "$dep"
-            done < <(otool -L "$FRAMEWORKS/$name" | grep "$BREW_PREFIX" | awk '{print $1}')
-          }
-
-          while IFS= read -r lib; do
-            install_name_tool -change "$lib" "@executable_path/../Frameworks/$(basename "$lib")" "$BINARY"
-            bundle_dylib "$lib"
-          done < <(otool -L "$BINARY" | grep "$BREW_PREFIX" | awk '{print $1}')
-
-          shopt -s nullglob
-          for dylib in "$FRAMEWORKS"/*.dylib; do
-            codesign -f -s "-" "$dylib"
-          done
-          codesign -f -s "-" "$BINARY"
-
-          hdiutil create -volname "Bloom" -srcfolder "$APP" -ov -format UDZO "$ARTIFACT"
 
       # The zip is the portable copy. The full build also becomes the setup
       # program: bloom-setup.exe with bloom.exe and the FFmpeg DLLs appended
@@ -337,12 +197,9 @@ jobs:
           name: ${{ env.SETUP }}
           path: ${{ env.SETUP }}
 
-  # Publishes even when a build did not finish, because macOS runners are often
-  # short and GitHub cancels a job that waits too long for one. The check step
-  # still refuses to publish without every Windows and Linux download, so a
-  # real build failure stops the release. A missing macOS download is added by
-  # re-running the failed jobs, which runs this job again and uploads it to the
-  # same release.
+  # The macOS downloads are built by release-macos.yml, which waits for this
+  # release to exist and then adds them to it. GitHub's Mac runners are often
+  # unavailable for hours, so they no longer hold up Windows and Linux.
   publish:
     name: Publish
     needs: build
@@ -366,9 +223,6 @@ jobs:
               missing=1
             fi
           done
-          for f in bloom-macos-arm64.dmg bloom-macos-arm64-heif.dmg bloom-macos-arm64-minimal.dmg; do
-            [ -f "$f" ] || echo "::warning::$f was not built; re-run the failed jobs to add it"
-          done
           ls -la
           exit $missing
 
@@ -379,6 +233,5 @@ jobs:
           overwrite_files: true
           files: |
             bloom-*.tar.gz
-            bloom-*.dmg
             bloom-*.zip
             bloom-*-setup.exe

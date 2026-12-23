@@ -76,6 +76,9 @@ jobs:
 
   cross:
     name: Check ${{ matrix.name }}
+    # macOS is checked in macos.yml instead. GitHub's arm64 Mac runners are
+    # often unavailable for hours, and a job no runner ever picked up turned
+    # this workflow red with nothing wrong in the code.
     # Nothing here inspects dependencies, so the nightly advisory run skips it.
     if: github.event_name != 'schedule'
     runs-on: ${{ matrix.runner }}
@@ -85,8 +88,6 @@ jobs:
         include:
           - name: windows
             runner: windows-latest
-          - name: macos
-            runner: macos-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -97,7 +98,7 @@ jobs:
           key: ${{ matrix.name }}
 
       # The lint job builds and tests on Linux with heif and av. This one only
-      # answers whether the other two platforms still compile, which is what
+      # answers whether Windows still compiles, which is what
       # release.yml would otherwise discover at tag time. Default features need
       # no libheif, dav1d or FFmpeg, so these runners install nothing. The av
       # and heif paths stay uncovered here and are first built at release.

@@ -1,0 +1,223 @@
+name: Release (macOS)
+
+# The macOS downloads, built apart from release.yml so that GitHub's arm64 Mac
+# runners, which are often unavailable for hours, cannot hold up the Windows
+# and Linux release. This runs on the same tag, waits for release.yml to
+# publish the release, and adds the .dmg files to it. If no runner ever picks
+# a job up, re-run this workflow on the tag later; the release is unaffected.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build:
+    name: macos-arm64 (${{ matrix.variant }})
+    runs-on: macos-latest
+    env:
+      ARTIFACT: bloom-macos-arm64${{ matrix.suffix }}.dmg
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [minimal, heif, full]
+        include:
+          - variant: minimal
+            features: ""
+            suffix: "-minimal"
+          - variant: heif
+            features: "heif"
+            suffix: "-heif"
+          - variant: full
+            features: "heif,av"
+            suffix: ""
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install dependencies (macOS)
+        env:
+          FEATURES: ${{ matrix.features }}
+        run: |
+          if [[ "$FEATURES" == *heif* ]]; then
+            brew install libheif dav1d
+          fi
+          if [[ "$FEATURES" == *av* ]]; then
+            brew install ffmpeg
+            echo "FFMPEG_DIR=$(brew --prefix ffmpeg)" >> "$GITHUB_ENV"
+          fi
+
+      # The macOS runner is arm64 only and arm64 macOS starts at 11.0, so the
+      # old 10.15 here did nothing. The runner is macos-latest rather than a
+      # pinned image: GitHub retired macos-14 outright, refusing every job, and
+      # this floor, not the image, is what decides who can run the build. Pinning the real floor keeps the value honest
+      # and leaves something correct to widen if an Intel job is ever added.
+      - name: Set macOS deployment target
+        run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> $GITHUB_ENV
+
+      - name: Build
+        run: cargo build --release ${{ matrix.features != '' && format('--features {0}', matrix.features) || '' }}
+
+      - name: Package (macOS)
+        shell: bash
+        env:
+          FEATURES: ${{ matrix.features }}
+        run: |
+          APP="bloom.app"
+          BINARY="$APP/Contents/MacOS/bloom"
+          FRAMEWORKS="$APP/Contents/Frameworks"
+          BREW_PREFIX="$(brew --prefix)"
+
+          # CFBundleShortVersionString must be plain numbers, so a candidate
+          # like 1.0.0-rc.1 is stamped 1.0.0.
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            VERSION="${VERSION%%-*}"
+          else
+            VERSION="0.0.0"
+          fi
+
+          if [[ "$FEATURES" == *heif* ]]; then
+            HEIF_CONTENT='<string>public.heic</string><string>public.heif</string><string>public.avif</string>'
+            HEIF_EXT='<string>heic</string><string>heif</string><string>avif</string>'
+          else
+            HEIF_CONTENT=""
+            HEIF_EXT=""
+          fi
+
+          mkdir -p "$APP/Contents/MacOS" "$FRAMEWORKS"
+          cp target/release/bloom "$BINARY"
+
+          cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key><string>bloom</string>
+            <key>CFBundleIdentifier</key><string>rs.bloomview</string>
+            <key>CFBundleName</key><string>Bloom</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>$VERSION</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>CFBundleDocumentTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleTypeName</key><string>Image</string>
+                <key>CFBundleTypeRole</key><string>Viewer</string>
+                <key>LSHandlerRank</key><string>Alternate</string>
+                <key>LSItemContentTypes</key>
+                <array>
+                  <string>public.jpeg</string>
+                  <string>public.png</string>
+                  <string>com.compuserve.gif</string>
+                  <string>com.microsoft.bmp</string>
+                  <string>public.tiff</string>
+                  <string>public.svg-image</string>
+                  <string>com.adobe.photoshop</string>
+                  <string>public.webp</string>
+                </array>
+                <key>CFBundleTypeExtensions</key>
+                <array>
+                  <string>jpg</string><string>jpeg</string>
+                  <string>png</string><string>gif</string>
+                  <string>bmp</string><string>tif</string><string>tiff</string>
+                  <string>webp</string><string>svg</string><string>svgz</string>
+                  <string>psd</string><string>ico</string><string>tga</string>
+                  <string>dds</string>
+                </array>
+              </dict>
+              <dict>
+                <key>CFBundleTypeName</key><string>Image</string>
+                <key>CFBundleTypeRole</key><string>Viewer</string>
+                <key>LSHandlerRank</key><string>Default</string>
+                <key>LSItemContentTypes</key>
+                <array>
+                  $HEIF_CONTENT
+                </array>
+                <key>CFBundleTypeExtensions</key>
+                <array>
+                  $HEIF_EXT
+                  <string>jxl</string><string>qoi</string>
+                  <string>hdr</string><string>exr</string>
+                </array>
+              </dict>
+            </array>
+          </dict>
+          </plist>
+          EOF
+
+          bundle_dylib() {
+            local lib="$1"
+            local name
+            name="$(basename "$lib")"
+            [ -f "$FRAMEWORKS/$name" ] && return
+            cp "$lib" "$FRAMEWORKS/$name"
+            while IFS= read -r dep; do
+              install_name_tool -change "$dep" "@executable_path/../Frameworks/$(basename "$dep")" "$FRAMEWORKS/$name"
+              bundle_dylib "$dep"
+            done < <(otool -L "$FRAMEWORKS/$name" | grep "$BREW_PREFIX" | awk '{print $1}')
+          }
+
+          while IFS= read -r lib; do
+            install_name_tool -change "$lib" "@executable_path/../Frameworks/$(basename "$lib")" "$BINARY"
+            bundle_dylib "$lib"
+          done < <(otool -L "$BINARY" | grep "$BREW_PREFIX" | awk '{print $1}')
+
+          shopt -s nullglob
+          for dylib in "$FRAMEWORKS"/*.dylib; do
+            codesign -f -s "-" "$dylib"
+          done
+          codesign -f -s "-" "$BINARY"
+
+          hdiutil create -volname "Bloom" -srcfolder "$APP" -ov -format UDZO "$ARTIFACT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: ${{ env.ARTIFACT }}
+
+  # Uploads whatever finished, so one failed variant does not keep the others
+  # off the release.
+  upload:
+    name: Add to release
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/') && !cancelled()
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      - name: Wait for release.yml to publish the release
+        run: |
+          for i in $(seq 1 180); do
+            if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 60
+          done
+          echo "::error::release $GITHUB_REF_NAME did not appear within three hours"
+          exit 1
+
+      - name: Upload
+        run: |
+          shopt -s nullglob
+          files=(bloom-macos-*.dmg)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::no macOS build finished"
+            exit 1
+          fi
+          gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"

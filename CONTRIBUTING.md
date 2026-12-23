@@ -49,8 +49,10 @@ Clippy warnings fail the build, so treat them as errors.
 
 If you do not have the native libraries set up, the same commands without
 `--features heif,av` still cover most of the codebase. CI also runs
-`cargo check --all-targets` on Windows and macOS with default features, so code
-behind `cfg(windows)` or `cfg(target_os = "macos")` needs to compile there.
+`cargo check --all-targets` on Windows with default features, and the macOS
+workflow does the same on a Mac, so code behind `cfg(windows)` or
+`cfg(target_os = "macos")` needs to compile there. GitHub's Mac runners are
+often busy for hours, so a macOS run that never started is not a failure.
 
 ## GPU tests
 

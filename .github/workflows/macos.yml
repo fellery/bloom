@@ -1,0 +1,32 @@
+name: macOS
+
+# Whether the code still compiles on macOS, kept out of ci.yml because GitHub's
+# arm64 Mac runners are often unavailable for hours and a job no runner picked
+# up turned CI red with nothing wrong in the code. A red run here that never
+# started is GitHub's capacity, not a failure; one that started and failed is.
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check macos
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos
+
+      # Default features need no libheif, dav1d or FFmpeg, so the runner
+      # installs nothing; heif and av are first built by release-macos.yml.
+      - name: cargo check
+        run: cargo check --all-targets
