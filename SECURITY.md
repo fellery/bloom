@@ -2,8 +2,9 @@
 
 ## Supported versions
 
-Bloom is pre-1.0 and fixes land on the latest release only. If you are running
-an older build, update before reporting.
+Fixes land on the latest release only. If you are running an older build,
+update before reporting; installed Windows copies can do so from Preferences,
+under About.
 
 ## Reporting a vulnerability
 

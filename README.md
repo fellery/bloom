@@ -5,7 +5,7 @@
 
   ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0077aa?style=for-the-badge)
   ![License](https://img.shields.io/badge/license-GPL--3.0-0077aa?style=for-the-badge)
-  ![Status](https://img.shields.io/badge/status-beta-0077aa?style=for-the-badge)
+  [![Release](https://img.shields.io/github/v/release/fellery/bloom?style=for-the-badge&color=0077aa&label=release)](https://github.com/fellery/bloom/releases/latest)
 </div>
 
 <div align="center"><img src="docs/demo/camera.png" alt="bloom preview" width="800"></div>
@@ -78,6 +78,8 @@ Prebuilt [releases](https://github.com/fellery/bloom/releases/latest) come in th
 | `bloom-<platform>-minimal` | Core formats only | Smallest |
 
 Video is the bulk of the size (it bundles FFmpeg), so grab `-heif` or `-minimal` if you don't need it.
+
+On Windows, `bloom-windows-x86_64-setup.exe` installs the full build for your account, with no administrator prompt, and adds bloom to "Open with". Installed copies update themselves from inside the app. The `.zip` downloads are portable and need no install.
 
 Builds are published for Windows x86_64, Linux x86_64 and Apple Silicon macOS. Intel Macs are not covered yet, so those need a build from source.
 
