@@ -45,6 +45,24 @@ pub fn step_speed(current: Speed, faster: bool) -> Speed {
     SPEEDS[at.min(SPEEDS.len() - 1)].0
 }
 
+pub fn cycle_speed(current: Speed, forward: bool) -> Speed {
+    let at = SPEEDS.iter().position(|(s, _)| *s == current);
+    let n = SPEEDS.len();
+    let next = match (at, forward) {
+        (Some(i), true) => (i + 1) % n,
+        (Some(i), false) => (i + n - 1) % n,
+        (None, _) => return step_speed(current, forward),
+    };
+    SPEEDS[next].0
+}
+
+pub fn speed_label(speed: Speed) -> String {
+    SPEEDS
+        .iter()
+        .find(|(s, _)| *s == speed)
+        .map_or_else(|| format!("{}\u{d7}", speed.0), |(_, l)| (*l).to_string())
+}
+
 #[derive(Debug, Clone)]
 pub enum TransportMsg {
     TogglePlayback,
@@ -622,6 +640,17 @@ mod tests {
                 "a label disagrees with its speed"
             );
         }
+    }
+
+    #[test]
+    fn a_click_cycles_the_speed_and_wraps_at_either_end() {
+        let cycle = |s, forward| cycle_speed(Speed(s), forward).0;
+        assert_eq!(cycle(1.0, true), 1.25);
+        assert_eq!(cycle(1.0, false), 0.75);
+        assert_eq!(cycle(2.0, true), 0.5);
+        assert_eq!(cycle(0.5, false), 2.0);
+        assert_eq!(cycle(1.1, true), 1.25);
+        assert_eq!(speed_label(Speed(1.5)), "1.5\u{d7}");
     }
 
     #[test]

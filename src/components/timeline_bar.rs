@@ -1,27 +1,30 @@
 //! The scrubber row shown for animations and video: timeline, transport, and
 //! the trim handles when a trim modifier is being edited, and the playback
 //! speed.
+//!
+//! The speed is a bare label rather than a menu: a click moves to the next
+//! speed and wraps around, a right click moves back, and the wheel steps
+//! toward either end without wrapping.
 
 use std::time::Duration;
 
 use iced::alignment::Vertical;
+use iced::mouse::ScrollDelta;
 use iced::widget::tooltip::Position;
-use iced::widget::{container, row, text};
+use iced::widget::{button, container, mouse_area, row, text};
 use iced::{Element, Length};
 
-use crate::app::{EditMsg, Message, SPEEDS, Speed, TransportMsg};
+use crate::app::{EditMsg, Message, Speed, TransportMsg, cycle_speed, speed_label};
 use crate::keybinds::{Action, Keymap};
 use crate::modifiers::ModifierParam;
 use crate::styles::{BAR_HEIGHT, PAD, bar_style};
-use crate::ui::{format_duration, format_duration_of, svg_button, with_tooltip_key};
-use crate::widgets::menu_button::MenuAlign;
-use crate::widgets::option_picker::OptionPicker;
+use crate::ui::{format_duration, format_duration_of, svg_button, with_tooltip, with_tooltip_key};
 use crate::widgets::timeline::{Timeline, TrimEdge};
 use crate::widgets::value_slider::{Fmt, ValueSlider};
 
 pub type TrimHandles = (usize, Duration, (f32, f32));
 
-const SPEED_WIDTH: f32 = 64.0;
+const SPEED_WIDTH: f32 = 48.0;
 
 #[allow(clippy::too_many_arguments)]
 pub fn view<'a>(
@@ -129,10 +132,37 @@ pub fn view<'a>(
             }
         });
 
-    let speed_picker = OptionPicker::new(&SPEEDS, speed, |s| TransportMsg::SetSpeed(s).into())
-        .width(Length::Fixed(SPEED_WIDTH))
-        .list_width(SPEED_WIDTH)
-        .align(MenuAlign::TopStart);
+    let speed_picker = with_tooltip(
+        mouse_area(
+            button(
+                text(speed_label(speed))
+                    .size(11)
+                    .font(crate::styles::MONO)
+                    .width(Length::Fill)
+                    .align_x(iced::alignment::Horizontal::Center),
+            )
+            .width(Length::Fixed(SPEED_WIDTH))
+            .padding([2.0, 0.0])
+            .style(crate::styles::icon_button_style)
+            .on_press(TransportMsg::SetSpeed(cycle_speed(speed, true)).into()),
+        )
+        .on_right_press(TransportMsg::SetSpeed(cycle_speed(speed, false)).into())
+        .on_scroll(|delta| {
+            let y = match delta {
+                ScrollDelta::Lines { y, .. } => y,
+                ScrollDelta::Pixels { y, .. } => y / 40.0,
+            };
+            if y > 0.0 {
+                TransportMsg::StepSpeed(true).into()
+            } else if y < 0.0 {
+                TransportMsg::StepSpeed(false).into()
+            } else {
+                Message::Noop
+            }
+        }),
+        "Playback speed: click for faster, right-click for slower",
+        Position::Top,
+    );
 
     let mut bar = row![controls, timeline, label_widget, speed_picker]
         .height(Length::Fixed(BAR_HEIGHT))

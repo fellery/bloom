@@ -17,7 +17,7 @@ mod history;
 mod transport;
 
 pub use edit::{EditMsg, EditState, Tool};
-pub use transport::{SPEEDS, Speed, TransportMsg, TransportState};
+pub use transport::{Speed, TransportMsg, TransportState, cycle_speed, speed_label};
 
 const CANVAS_SIZE: (u32, u32) = (1080, 1080);
 
