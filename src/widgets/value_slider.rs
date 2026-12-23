@@ -220,6 +220,15 @@ impl<Message> ValueSlider<Message> {
         (from.min(at), from.max(at))
     }
 
+    fn fill_radius(&self, r: f32) -> iced::border::Radius {
+        let square = iced::border::Radius::default();
+        match self.anchor() {
+            Some(anchor) if self.fraction() > anchor => square.right(r),
+            Some(_) => square.left(r),
+            None => r.into(),
+        }
+    }
+
     fn fraction(&self) -> f32 {
         if self.max <= self.min {
             0.0
@@ -543,7 +552,7 @@ where
                                 ..bounds
                             },
                             border: Border {
-                                radius: radius().into(),
+                                radius: self.fill_radius(radius()),
                                 ..Border::default()
                             },
                             ..Quad::default()
@@ -771,6 +780,16 @@ mod tests {
         assert_eq!(size(0.25).fill_span(), (0.0, 0.25));
         let lopsided = |v| ValueSlider::new(v, -1.0..=3.0, |v| v);
         assert_eq!(lopsided(0.0).fill_span(), (0.25, 0.25));
+    }
+
+    #[test]
+    fn a_fill_from_zero_is_square_where_it_meets_zero() {
+        let up = exposure(2.5).fill_radius(6.0);
+        assert_eq!((up.top_left, up.top_right), (0.0, 6.0));
+        let down = exposure(-2.5).fill_radius(6.0);
+        assert_eq!((down.bottom_left, down.bottom_right), (6.0, 0.0));
+        let size = ValueSlider::new(0.5, 0.0..=1.0, |v| v).fill_radius(6.0);
+        assert_eq!((size.top_left, size.top_right), (6.0, 6.0));
     }
 
     #[test]
