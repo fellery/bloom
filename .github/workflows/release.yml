@@ -337,11 +337,17 @@ jobs:
           name: ${{ env.SETUP }}
           path: ${{ env.SETUP }}
 
+  # Publishes even when a build did not finish, because macOS runners are often
+  # short and GitHub cancels a job that waits too long for one. The check step
+  # still refuses to publish without every Windows and Linux download, so a
+  # real build failure stops the release. A missing macOS download is added by
+  # re-running the failed jobs, which runs this job again and uploads it to the
+  # same release.
   publish:
     name: Publish
     needs: build
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') && !cancelled()
     permissions:
       contents: write
     steps:
@@ -349,10 +355,28 @@ jobs:
         with:
           merge-multiple: true
 
+      - name: Every Windows and Linux download is present
+        run: |
+          missing=0
+          for f in bloom-windows-x86_64-setup.exe \
+                   bloom-windows-x86_64.zip bloom-windows-x86_64-heif.zip bloom-windows-x86_64-minimal.zip \
+                   bloom-linux-x86_64.tar.gz bloom-linux-x86_64-heif.tar.gz bloom-linux-x86_64-minimal.tar.gz; do
+            if [ ! -f "$f" ]; then
+              echo "::error::$f was not built"
+              missing=1
+            fi
+          done
+          for f in bloom-macos-arm64.dmg bloom-macos-arm64-heif.dmg bloom-macos-arm64-minimal.dmg; do
+            [ -f "$f" ] || echo "::warning::$f was not built; re-run the failed jobs to add it"
+          done
+          ls -la
+          exit $missing
+
       - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
+          overwrite_files: true
           files: |
             bloom-*.tar.gz
             bloom-*.dmg
