@@ -1,7 +1,8 @@
 //! A row whose trailing controls appear only while the cursor is over it.
 //!
 //! The hover slot keeps its width whether or not it is showing anything, so the
-//! rest of the row does not shift sideways when the controls appear.
+//! rest of the row does not shift sideways when the controls appear. The row
+//! under the cursor is marked by an accent bar on its left edge only.
 
 use iced::advanced::widget::{Tree, tree};
 use iced::advanced::{self, Clipboard, Layout, Shell, Widget, layout, overlay};
@@ -104,7 +105,7 @@ where
             .as_ref()
             .map_or(0.0, |n| n.size().width + BAR_GAP);
 
-        let inner_limits = limits.shrink(Size::new(inset * 2.0 + slot_extra + trailing_extra, 0.0));
+        let inner_limits = limits.shrink(Size::new(inset + slot_extra + trailing_extra, 0.0));
         let inner = self.children[0]
             .as_widget_mut()
             .layout(&mut tree.children[0], renderer, &inner_limits)
@@ -144,7 +145,7 @@ where
 
         layout::Node::with_children(
             Size::new(
-                inner_size.width + inset * 2.0 + slot_extra + trailing_extra,
+                inner_size.width + inset + slot_extra + trailing_extra,
                 height,
             ),
             nodes,
@@ -180,11 +181,6 @@ where
                 ..Default::default()
             };
             advanced::Renderer::fill_quad(renderer, bar(bounds.x), Background::Color(color));
-            advanced::Renderer::fill_quad(
-                renderer,
-                bar(bounds.x + bounds.width - BAR_WIDTH),
-                Background::Color(color),
-            );
         }
 
         let hover_index = self.hover_index();

@@ -775,14 +775,18 @@ fn updates_section<'a>(pending: &'a Config, theme: &Theme) -> Element<'a, Messag
     container(
         column![
             Space::new().height(PAD * 2.0),
-            setting(
-                "Check for updates",
-                "Look for a new release once a day",
+            row![
+                label_block(
+                    "Check for updates",
+                    "Look for a new release once a day",
+                    None,
+                    theme
+                ),
                 toggler(pending.check_updates)
-                    .on_toggle(|v| Message::Preference(PreferenceMessage::SetCheckUpdates(v)))
-                    .into(),
-                theme,
-            ),
+                    .on_toggle(|v| Message::Preference(PreferenceMessage::SetCheckUpdates(v))),
+            ]
+            .align_y(Vertical::Center)
+            .spacing(PAD * 2.0),
             button(text("Check now").size(12))
                 .style(modifier_add_button_style)
                 .on_press(Message::CheckForUpdates { manual: true })
