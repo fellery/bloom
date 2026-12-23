@@ -20,13 +20,13 @@ use crate::wgpu::media::video::{VideoInfo, VideoState};
 pub type TransportView = (usize, f32, Option<(Duration, Duration)>);
 
 pub const SPEEDS: [(Speed, &str); 7] = [
-    (Speed(0.5), "0.5\u{d7}"),
-    (Speed(0.75), "0.75\u{d7}"),
-    (Speed(1.0), "1\u{d7}"),
-    (Speed(1.25), "1.25\u{d7}"),
-    (Speed(1.5), "1.5\u{d7}"),
-    (Speed(1.75), "1.75\u{d7}"),
-    (Speed(2.0), "2\u{d7}"),
+    (Speed(0.5), "0.5x"),
+    (Speed(0.75), "0.75x"),
+    (Speed(1.0), "1.0x"),
+    (Speed(1.25), "1.25x"),
+    (Speed(1.5), "1.5x"),
+    (Speed(1.75), "1.75x"),
+    (Speed(2.0), "2.0x"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -60,7 +60,7 @@ pub fn speed_label(speed: Speed) -> String {
     SPEEDS
         .iter()
         .find(|(s, _)| *s == speed)
-        .map_or_else(|| format!("{}\u{d7}", speed.0), |(_, l)| (*l).to_string())
+        .map_or_else(|| format!("{:?}x", speed.0), |(_, l)| (*l).to_string())
 }
 
 #[derive(Debug, Clone)]
@@ -636,7 +636,7 @@ mod tests {
         for (speed, label) in SPEEDS {
             assert_eq!(
                 label,
-                format!("{}\u{d7}", speed.0),
+                format!("{:?}x", speed.0),
                 "a label disagrees with its speed"
             );
         }
@@ -650,7 +650,8 @@ mod tests {
         assert_eq!(cycle(2.0, true), 0.5);
         assert_eq!(cycle(0.5, false), 2.0);
         assert_eq!(cycle(1.1, true), 1.25);
-        assert_eq!(speed_label(Speed(1.5)), "1.5\u{d7}");
+        assert_eq!(speed_label(Speed(1.0)), "1.0x");
+        assert_eq!(speed_label(Speed(1.1)), "1.1x");
     }
 
     #[test]
