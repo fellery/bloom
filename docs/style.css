@@ -418,6 +418,9 @@ video {
   display: inline-flex;
 }
 .dl-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 40px;
   height: 40px;
   margin-left: -1px;
@@ -431,10 +434,10 @@ video {
 }
 .dl-caret::after {
   content: '';
-  display: inline-block;
+  display: block;
   width: 6px;
   height: 6px;
-  margin-top: -4px;
+  margin-top: -3.5px;
   border-right: var(--stroke) solid currentColor;
   border-bottom: var(--stroke) solid currentColor;
   transform: rotate(45deg);
