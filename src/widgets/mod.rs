@@ -29,5 +29,6 @@ pub mod test_harness;
 pub mod text_overlay;
 pub mod theme_picker;
 pub mod timeline;
+pub mod toggle;
 pub mod value_slider;
 pub mod viewport_nav;

@@ -29,7 +29,7 @@ use iced::keyboard::{
 use iced::widget::scrollable::{Direction, Scrollbar};
 use iced::widget::tooltip::Position;
 use iced::widget::{
-    Space, button, column, container, image, pick_list, row, rule, scrollable, text, toggler,
+    Space, button, column, container, image, pick_list, row, rule, scrollable, text,
 };
 use iced::{Color, Element, Font, Length, Theme};
 
@@ -47,6 +47,7 @@ use crate::widgets::hover_row::HoverRow;
 use crate::widgets::logo_bloom::LogoBloom;
 use crate::widgets::scale_entry::ScaleEntry;
 use crate::widgets::theme_picker::ThemePicker;
+use crate::widgets::toggle::toggle;
 
 fn on_wayland() -> bool {
     static ON_WAYLAND: OnceLock<bool> = OnceLock::new();
@@ -516,7 +517,7 @@ fn appearance_pane<'a>(pending: &'a Config, theme: &Theme) -> Element<'a, Messag
         setting(
             "Rounded corners",
             "Use rounded corners on UI elements",
-            toggler(pending.rounded)
+            toggle(pending.rounded)
                 .on_toggle(|v| Message::Preference(PreferenceMessage::SetRounded(v)))
                 .into(),
             theme,
@@ -524,7 +525,7 @@ fn appearance_pane<'a>(pending: &'a Config, theme: &Theme) -> Element<'a, Messag
         setting(
             "Window decorations",
             "Show the native title bar and window border",
-            toggler(pending.decorations)
+            toggle(pending.decorations)
                 .on_toggle(|v| Message::Preference(PreferenceMessage::SetDecorations(v)))
                 .into(),
             theme,
@@ -537,7 +538,7 @@ fn appearance_pane<'a>(pending: &'a Config, theme: &Theme) -> Element<'a, Messag
                 "Always show Bloom above other windows"
             },
             {
-                let t = toggler(pending.always_on_top);
+                let t = toggle(pending.always_on_top);
                 if on_wayland() {
                     t
                 } else {
@@ -573,7 +574,7 @@ fn rendering_pane<'a>(pending: &'a Config, theme: &Theme) -> Element<'a, Message
         setting(
             "Autoplay animations",
             "Automatically play animations when opened",
-            toggler(pending.autoplay)
+            toggle(pending.autoplay)
                 .on_toggle(|v| Message::Preference(PreferenceMessage::SetAutoplay(v)))
                 .into(),
             theme,
@@ -581,7 +582,7 @@ fn rendering_pane<'a>(pending: &'a Config, theme: &Theme) -> Element<'a, Message
         setting(
             "Loop animations",
             "Restart GIF, APNG, and WebP animations automatically when they reach the end",
-            toggler(pending.loop_animations)
+            toggle(pending.loop_animations)
                 .on_toggle(|v| Message::Preference(PreferenceMessage::SetLoopAnimations(v)))
                 .into(),
             theme,
@@ -594,7 +595,7 @@ fn rendering_pane<'a>(pending: &'a Config, theme: &Theme) -> Element<'a, Message
                 "Video support is not built in this version"
             },
             {
-                let t = toggler(pending.loop_video);
+                let t = toggle(pending.loop_video);
                 if cfg!(feature = "av") {
                     t.on_toggle(|v| Message::Preference(PreferenceMessage::SetLoopVideo(v)))
                 } else {
@@ -609,7 +610,7 @@ fn rendering_pane<'a>(pending: &'a Config, theme: &Theme) -> Element<'a, Message
     let files = vec![setting(
         "Remember last media",
         "Open the last viewed file when no file is passed on launch",
-        toggler(pending.remember_last)
+        toggle(pending.remember_last)
             .on_toggle(|v| Message::Preference(PreferenceMessage::SetRememberLast(v)))
             .into(),
         theme,
@@ -619,7 +620,7 @@ fn rendering_pane<'a>(pending: &'a Config, theme: &Theme) -> Element<'a, Message
         setting(
             "Zoom out filtering",
             "Trilinear mipmapping, pre-averages the image at smaller sizes to reduce aliasing (uses about 33% more VRAM; applies from the next image you open)",
-            toggler(pending.mipmap_zoom_out)
+            toggle(pending.mipmap_zoom_out)
                 .on_toggle(|v| Message::Preference(PreferenceMessage::SetMipmapZoomOut(v)))
                 .into(),
             theme,
@@ -627,7 +628,7 @@ fn rendering_pane<'a>(pending: &'a Config, theme: &Theme) -> Element<'a, Message
         setting(
             "Zoom in filtering",
             "Bilinear filtering, blends between neighbouring pixels when zoomed above 100%",
-            toggler(pending.smooth_zoom_in)
+            toggle(pending.smooth_zoom_in)
                 .on_toggle(|v| Message::Preference(PreferenceMessage::SetSmoothZoomIn(v)))
                 .into(),
             theme,
@@ -635,7 +636,7 @@ fn rendering_pane<'a>(pending: &'a Config, theme: &Theme) -> Element<'a, Message
         setting(
             "Fit enlarges small images",
             "Let Fit scale an image smaller than the window up past 100% to fill it",
-            toggler(pending.fit_enlarges)
+            toggle(pending.fit_enlarges)
                 .on_toggle(|v| Message::Preference(PreferenceMessage::SetFitEnlarges(v)))
                 .into(),
             theme,
@@ -643,7 +644,7 @@ fn rendering_pane<'a>(pending: &'a Config, theme: &Theme) -> Element<'a, Message
         setting(
             "Pixel grid",
             "Overlay a grid aligned to pixel boundaries when zoomed in far",
-            toggler(pending.show_pixel_grid)
+            toggle(pending.show_pixel_grid)
                 .on_toggle(|v| Message::Preference(PreferenceMessage::SetPixelGrid(v)))
                 .into(),
             theme,
@@ -782,7 +783,7 @@ fn updates_section<'a>(pending: &'a Config, theme: &Theme) -> Element<'a, Messag
                     None,
                     theme
                 ),
-                toggler(pending.check_updates)
+                toggle(pending.check_updates)
                     .on_toggle(|v| Message::Preference(PreferenceMessage::SetCheckUpdates(v))),
             ]
             .align_y(Vertical::Center)

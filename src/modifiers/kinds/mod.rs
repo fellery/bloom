@@ -115,60 +115,12 @@ fn toggle_row<'a>(
     value: bool,
     on_change: impl Fn(bool) -> Message + 'static,
 ) -> Element<'a, Message> {
-    const TRACK_W: f32 = 26.0;
-    const TRACK_H: f32 = 14.0;
-    const KNOB: f32 = 10.0;
-
-    let knob = iced::widget::container(
-        iced::widget::Space::new()
-            .width(Length::Fixed(KNOB))
-            .height(Length::Fixed(KNOB)),
-    )
-    .style(move |theme: &iced::Theme| {
-        let palette = theme.extended_palette();
-        iced::widget::container::Style {
-            background: Some(iced::Background::Color(if value {
-                palette.primary.base.text
-            } else {
-                palette.background.base.text.scale_alpha(0.75)
-            })),
-            border: iced::border::rounded(KNOB / 2.0),
-            ..Default::default()
-        }
-    });
-
-    let track_inner = if value {
-        row![iced::widget::Space::new().width(Length::Fill), knob]
-    } else {
-        row![knob, iced::widget::Space::new().width(Length::Fill)]
-    };
-
-    let track = iced::widget::container(track_inner.align_y(Vertical::Center))
-        .width(Length::Fixed(TRACK_W))
-        .height(Length::Fixed(TRACK_H))
-        .padding([2, 2])
-        .style(move |theme: &iced::Theme| {
-            let palette = theme.extended_palette();
-            iced::widget::container::Style {
-                background: Some(iced::Background::Color(if value {
-                    palette.primary.base.color
-                } else {
-                    palette.background.strong.color
-                })),
-                border: iced::border::rounded(TRACK_H / 2.0),
-                ..Default::default()
-            }
-        });
-
     row![
         iced::widget::text(label)
             .size(10)
             .width(Length::Fixed(58.0))
             .align_x(Horizontal::Left),
-        iced::widget::button(track)
-            .padding(0)
-            .on_press_with(move || on_change(!value))
-            .style(|_theme, _status| iced::widget::button::Style::default()),
+        crate::widgets::toggle::toggle(value).on_toggle(on_change),
     ]
     .align_y(Vertical::Center)
     .spacing(4)
