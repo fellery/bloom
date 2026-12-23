@@ -150,17 +150,11 @@ pub fn view<'a>(
         )
         .on_right_press(TransportMsg::SetSpeed(cycle_speed(speed, false)).into())
         .on_scroll(|delta| {
-            let y = match delta {
+            TransportMsg::ScrollSpeed(match delta {
                 ScrollDelta::Lines { y, .. } => y,
                 ScrollDelta::Pixels { y, .. } => y / 40.0,
-            };
-            if y > 0.0 {
-                TransportMsg::StepSpeed(true).into()
-            } else if y < 0.0 {
-                TransportMsg::StepSpeed(false).into()
-            } else {
-                Message::Noop
-            }
+            })
+            .into()
         }),
         "Playback speed",
         Position::Top,

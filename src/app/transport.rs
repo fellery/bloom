@@ -63,6 +63,19 @@ pub fn speed_label(speed: Speed) -> String {
         .map_or_else(|| format!("{:?}x", speed.0), |(_, l)| (*l).to_string())
 }
 
+pub fn scroll_step(acc: &mut f32, lines: f32) -> Option<bool> {
+    if lines * *acc < 0.0 {
+        *acc = 0.0;
+    }
+    *acc += lines;
+    if acc.abs() < 1.0 {
+        return None;
+    }
+    let faster = *acc > 0.0;
+    *acc = 0.0;
+    Some(faster)
+}
+
 #[derive(Debug, Clone)]
 pub enum TransportMsg {
     TogglePlayback,
@@ -76,6 +89,7 @@ pub enum TransportMsg {
     ToggleMute,
     SetSpeed(Speed),
     StepSpeed(bool),
+    ScrollSpeed(f32),
     ScrubStart,
     ScrubEnd,
     Tick(Instant),
@@ -85,6 +99,7 @@ pub struct TransportState {
     pub paused: bool,
     pub scrubbing: bool,
     speed: Speed,
+    speed_scroll: f32,
     #[cfg(feature = "av")]
     video: Option<VideoState>,
     #[cfg(feature = "av")]
@@ -103,6 +118,7 @@ impl TransportState {
             paused: false,
             scrubbing: false,
             speed: Speed(1.0),
+            speed_scroll: 0.0,
             #[cfg(feature = "av")]
             video: None,
             #[cfg(feature = "av")]
@@ -557,6 +573,12 @@ pub fn update(
             let speed = step_speed(state.speed, faster);
             state.set_speed(speed, program);
         }
+        TransportMsg::ScrollSpeed(lines) => {
+            if let Some(faster) = scroll_step(&mut state.speed_scroll, lines) {
+                let speed = step_speed(state.speed, faster);
+                state.set_speed(speed, program);
+            }
+        }
         TransportMsg::ScrubStart => {
             state.scrubbing = true;
             #[cfg(feature = "av")]
@@ -640,6 +662,22 @@ mod tests {
                 "a label disagrees with its speed"
             );
         }
+    }
+
+    #[test]
+    fn a_wheel_steps_once_per_line_however_finely_it_is_sliced() {
+        let mut acc = 0.0;
+        assert_eq!(scroll_step(&mut acc, 1.0), Some(true));
+        assert_eq!(scroll_step(&mut acc, -1.0), Some(false));
+        let steps: Vec<_> = (0..8).filter_map(|_| scroll_step(&mut acc, 0.25)).collect();
+        assert_eq!(steps, [true, true], "a touchpad swipe of two lines");
+        assert_eq!(scroll_step(&mut acc, 0.5), None);
+        assert_eq!(
+            scroll_step(&mut acc, -0.5),
+            None,
+            "turning back kept the half line already scrolled the other way"
+        );
+        assert_eq!(scroll_step(&mut acc, -0.5), Some(false));
     }
 
     #[test]
