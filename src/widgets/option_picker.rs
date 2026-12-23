@@ -27,6 +27,8 @@ pub struct OptionPicker<'a, T, Message> {
     selected: T,
     on_select: Box<dyn Fn(T) -> Message + 'a>,
     width: Length,
+    list_width: f32,
+    align: MenuAlign,
 }
 
 impl<'a, T: Copy + PartialEq + 'a, Message> OptionPicker<'a, T, Message> {
@@ -40,11 +42,23 @@ impl<'a, T: Copy + PartialEq + 'a, Message> OptionPicker<'a, T, Message> {
             selected,
             on_select: Box::new(on_select),
             width: Length::Fill,
+            list_width: 120.0,
+            align: MenuAlign::BottomStart,
         }
     }
 
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.width = width.into();
+        self
+    }
+
+    pub fn list_width(mut self, width: f32) -> Self {
+        self.list_width = width;
+        self
+    }
+
+    pub fn align(mut self, align: MenuAlign) -> Self {
+        self.align = align;
         self
     }
 
@@ -99,7 +113,7 @@ impl<'a, T: Copy + PartialEq + 'a, Message: Clone + 'a> From<OptionPicker<'a, T,
         }
 
         let list: Element<'a, Message, Theme, Renderer> = container(col)
-            .width(Length::Fixed(120.0))
+            .width(Length::Fixed(picker.list_width))
             .padding(PADDING)
             .style(list_container_style)
             .into();
@@ -108,7 +122,7 @@ impl<'a, T: Copy + PartialEq + 'a, Message: Clone + 'a> From<OptionPicker<'a, T,
             .width(picker.width)
             .height(Length::Fixed(TRIGGER_H))
             .style(trigger_style)
-            .align(MenuAlign::BottomStart)
+            .align(picker.align)
             .into()
     }
 }
@@ -165,5 +179,60 @@ fn list_container_style(theme: &Theme) -> container::Style {
             radius: radius().into(),
         },
         ..container::Style::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widgets::test_harness::Harness;
+    use iced::widget::container;
+    use iced::{Event, Point, Size, mouse};
+
+    const OPTIONS: [(u8, &str); 3] = [(1, "one"), (2, "two"), (3, "three")];
+
+    fn chosen_at(h: &mut Harness<'_, u8>, trigger: Point, at: Point) -> Vec<u8> {
+        h.click(trigger);
+        let press = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let moved = Event::Mouse(mouse::Event::CursorMoved { position: at });
+        let mut out = h.send_to_overlays(moved, at);
+        out.extend(h.send_to_overlays(press, at));
+        out.extend(h.send_to_overlays(release, at));
+        out
+    }
+
+    #[test]
+    fn a_picker_aligned_to_the_top_opens_its_list_above_itself() {
+        let picker = OptionPicker::new(&OPTIONS, 1, |v| v)
+            .width(Length::Fixed(64.0))
+            .list_width(64.0)
+            .align(MenuAlign::TopStart);
+        let size = Size::new(200.0, 300.0);
+        let mut h = Harness::new(
+            container(picker)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_y(iced::alignment::Vertical::Bottom),
+            size,
+        );
+        let trigger = Point::new(32.0, size.height - TRIGGER_H / 2.0);
+        let list_bottom = size.height - TRIGGER_H - 4.0 - PADDING;
+        let row = |i: f32| {
+            Point::new(
+                32.0,
+                list_bottom - ROW_HEIGHT * (OPTIONS.len() as f32 - i - 0.5),
+            )
+        };
+        assert_eq!(
+            chosen_at(&mut h, trigger, row(2.0)),
+            [3],
+            "the last option is not just above the trigger"
+        );
+        assert_eq!(
+            chosen_at(&mut h, trigger, row(0.0)),
+            [1],
+            "the first option is not at the top"
+        );
     }
 }

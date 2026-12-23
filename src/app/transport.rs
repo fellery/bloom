@@ -19,36 +19,30 @@ use crate::wgpu::media::video::{VideoInfo, VideoState};
 
 pub type TransportView = (usize, f32, Option<(Duration, Duration)>);
 
-pub const SPEEDS: [Speed; 7] = [
-    Speed(0.5),
-    Speed(0.75),
-    Speed(1.0),
-    Speed(1.25),
-    Speed(1.5),
-    Speed(1.75),
-    Speed(2.0),
+pub const SPEEDS: [(Speed, &str); 7] = [
+    (Speed(0.5), "0.5\u{d7}"),
+    (Speed(0.75), "0.75\u{d7}"),
+    (Speed(1.0), "1\u{d7}"),
+    (Speed(1.25), "1.25\u{d7}"),
+    (Speed(1.5), "1.5\u{d7}"),
+    (Speed(1.75), "1.75\u{d7}"),
+    (Speed(2.0), "2\u{d7}"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Speed(pub f32);
 
-impl std::fmt::Display for Speed {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}\u{d7}", self.0)
-    }
-}
-
 pub fn step_speed(current: Speed, faster: bool) -> Speed {
     let at = SPEEDS
         .iter()
-        .position(|s| s.0 >= current.0)
+        .position(|(s, _)| s.0 >= current.0)
         .unwrap_or(SPEEDS.len() - 1);
-    let at = match (faster, SPEEDS[at] == current) {
+    let at = match (faster, SPEEDS[at].0 == current) {
         (true, true) => at + 1,
         (true, false) => at,
         (false, _) => at.saturating_sub(1),
     };
-    SPEEDS[at.min(SPEEDS.len() - 1)]
+    SPEEDS[at.min(SPEEDS.len() - 1)].0
 }
 
 #[derive(Debug, Clone)]
@@ -64,7 +58,6 @@ pub enum TransportMsg {
     ToggleMute,
     SetSpeed(Speed),
     StepSpeed(bool),
-    SpeedMenu(bool),
     ScrubStart,
     ScrubEnd,
     Tick(Instant),
@@ -73,7 +66,6 @@ pub enum TransportMsg {
 pub struct TransportState {
     pub paused: bool,
     pub scrubbing: bool,
-    pub speed_menu_open: bool,
     speed: Speed,
     #[cfg(feature = "av")]
     video: Option<VideoState>,
@@ -92,7 +84,6 @@ impl TransportState {
         Self {
             paused: false,
             scrubbing: false,
-            speed_menu_open: false,
             speed: Speed(1.0),
             #[cfg(feature = "av")]
             video: None,
@@ -544,7 +535,6 @@ pub fn update(
             }
         }
         TransportMsg::SetSpeed(speed) => state.set_speed(speed, program),
-        TransportMsg::SpeedMenu(open) => state.speed_menu_open = open,
         TransportMsg::StepSpeed(faster) => {
             let speed = step_speed(state.speed, faster);
             state.set_speed(speed, program);
@@ -625,8 +615,13 @@ mod tests {
         assert_eq!(step(0.5, false), 0.5);
         assert_eq!(step(1.1, true), 1.25);
         assert_eq!(step(1.1, false), 1.0);
-        assert_eq!(Speed(1.5).to_string(), "1.5\u{d7}");
-        assert_eq!(Speed(1.0).to_string(), "1\u{d7}");
+        for (speed, label) in SPEEDS {
+            assert_eq!(
+                label,
+                format!("{}\u{d7}", speed.0),
+                "a label disagrees with its speed"
+            );
+        }
     }
 
     #[test]
