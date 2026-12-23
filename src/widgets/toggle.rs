@@ -47,6 +47,7 @@ impl<'a, Message> Toggle<'a, Message> {
 struct State {
     position: f32,
     last_frame: Option<Instant>,
+    pressed: bool,
 }
 
 impl State {
@@ -91,6 +92,7 @@ impl<'a, Message> Widget<Message, Theme, Renderer> for Toggle<'a, Message> {
         tree::State::new(State {
             position: if self.on { 1.0 } else { 0.0 },
             last_frame: None,
+            pressed: false,
         })
     }
 
@@ -132,7 +134,12 @@ impl<'a, Message> Widget<Message, Theme, Renderer> for Toggle<'a, Message> {
                 if let Some(on_toggle) = &self.on_toggle {
                     shell.publish(on_toggle(!self.on));
                     shell.capture_event();
+                    state.pressed = true;
                 }
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.pressed => {
+                state.pressed = false;
+                shell.capture_event();
             }
             _ => {}
         }
@@ -255,10 +262,27 @@ mod tests {
     }
 
     #[test]
+    fn the_release_of_its_own_click_is_kept_from_the_card_around_it() {
+        let mut h = Harness::new(toggle(false).on_toggle(|v| v), Size::new(WIDTH, HEIGHT));
+        let release = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        assert!(!h.send(release.clone(), h.center()).0, "a stray release");
+        h.send(
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            h.center(),
+        );
+        assert!(h.send(release.clone(), Point::new(WIDTH * 4.0, 0.0)).0);
+        assert!(
+            !h.send(release, h.center()).0,
+            "it held on after the release"
+        );
+    }
+
+    #[test]
     fn the_knob_slides_over_the_duration_and_stops_at_the_value() {
         let mut state = State {
             position: 0.0,
             last_frame: None,
+            pressed: false,
         };
         let start = Instant::now();
         assert!(state.step(1.0, start));
