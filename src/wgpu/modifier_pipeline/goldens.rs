@@ -523,11 +523,22 @@ fn run_golden_dims(
     w: u32,
     h: u32,
 ) {
+    run_golden_on(label, modifiers, tile_dim, tol, w, h, test_pixels(w, h));
+}
+
+fn run_golden_on(
+    label: &str,
+    modifiers: &[Modifier],
+    tile_dim: Option<u32>,
+    tol: u8,
+    w: u32,
+    h: u32,
+    pixels: Vec<u8>,
+) {
     let _serialize = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let Some((device, queue)) = try_device() else {
         return;
     };
-    let pixels = test_pixels(w, h);
     let image = ImageData::new(pixels.clone(), w, h);
     let source = make_source(&device, &queue, &image, tile_dim);
     if tile_dim.is_some() {
@@ -909,6 +920,34 @@ fn golden_blur_banded_above_the_cap() {
         radius: 100.0,
     }))];
     run_golden_dims("blur-banded-scaled/96x3000", &chain, None, 32, 96, 3000);
+}
+
+/// Noise blurred this hard is flat gray, so the golden above passes whatever
+/// strength the reduced blur has. Hard-edged blocks keep a ramp whose width is
+/// the blur's strength.
+#[test]
+fn golden_blur_above_the_cap_keeps_its_strength() {
+    let (w, h) = (96u32, 3000u32);
+    let pixels: Vec<u8> = (0..h)
+        .flat_map(|y| {
+            (0..w).flat_map(move |x| {
+                let v = if (x / 48 + y / 300) % 2 == 0 { 255 } else { 0 };
+                [v, v, v, 255]
+            })
+        })
+        .collect();
+    let chain = vec![Modifier::new(ModifierKind::GaussianBlur(GaussianBlur {
+        radius: 100.0,
+    }))];
+    run_golden_on(
+        "blur-scaled-strength/96x3000",
+        &chain,
+        None,
+        12,
+        w,
+        h,
+        pixels,
+    );
 }
 
 #[test]
