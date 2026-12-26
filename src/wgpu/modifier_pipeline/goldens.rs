@@ -2077,3 +2077,58 @@ fn golden_text_after_a_crop_that_changes_the_shape() {
     run_resize_golden("text/after-crop", &chain, None, 96);
     run_resize_golden("text/after-crop-2x2", &chain, Some(FORCED_TILE_DIM), 96);
 }
+
+#[test]
+fn text_over_transparent_pixels_keeps_its_own_color() {
+    use crate::modifiers::kinds::Text;
+    let _serialize = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((device, queue)) = try_device() else {
+        return;
+    };
+    let (w, h) = (GOLDEN_W, GOLDEN_H);
+    let mut pixels = test_pixels(w, h);
+    for px in pixels.chunks_exact_mut(4) {
+        px[3] = 0;
+    }
+    let chain = vec![Modifier::new(ModifierKind::Text(Text {
+        content: "HI".into(),
+        size: 40.0,
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        opacity: 0.5,
+        ..Default::default()
+    }))];
+    let image = ImageData::new(pixels.clone(), w, h);
+    let source = make_source(&device, &queue, &image, None);
+    let mut mp = ModifierPipeline::new(&device, w, h);
+    converge(
+        &mut mp,
+        &device,
+        &queue,
+        &source,
+        &chain,
+        "text/transparent",
+    );
+    let gpu_img = assemble(&device, &queue, &mp, &source);
+
+    let text = crate::modifiers::text_raster::build_layers(&chain, w, h);
+    let cpu_img = crate::modifiers::cpu::render_full(&chain, &text, &[], &pixels, w, h);
+    let mut covered = 0;
+    let mut worst = 0u8;
+    for (g, c) in gpu_img.chunks_exact(4).zip(cpu_img.chunks_exact(4)) {
+        if g[3] < 32 || c[3] < 32 {
+            continue;
+        }
+        covered += 1;
+        for ch in 0..3 {
+            worst = worst.max(g[ch].abs_diff(c[ch]));
+        }
+    }
+    assert!(covered > 50, "the text should cover part of the image");
+    assert!(
+        worst <= 2,
+        "text over transparent pixels mixed with their invisible color: \
+         worst channel diff {worst}"
+    );
+}

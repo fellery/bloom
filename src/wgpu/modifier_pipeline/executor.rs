@@ -911,6 +911,8 @@ impl ModifierPipeline {
                         let outs = self.pooled_stage(device, &mut slab_slot, ow, oh, out_r);
                         match &m.kind {
                             ModifierKind::Text(_) => {
+                                let glyphs =
+                                    self.pooled_stage(device, &mut slab_slot, ow, oh, out_r);
                                 if text_pool_used == self.text_uniform_pool.len() {
                                     self.text_uniform_pool
                                         .push(self.text.uniform_buffer(device));
@@ -928,6 +930,7 @@ impl ModifierPipeline {
                                     uv_of(out_r, full_w, full_h),
                                     uv_of(prev.rect, full_w, full_h),
                                     &prev.view,
+                                    &glyphs.view,
                                     &outs.view,
                                 );
                             }

@@ -66,29 +66,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let d = median3(s.r, s.g, s.b);
     let screen_px = max(fwidth(d), 1e-5);
     let coverage = clamp((d - 0.5) / screen_px + 0.5, 0.0, 1.0);
-    return vec4<f32>(u.color.rgb, coverage * u.opacity);
-}
-
-struct CopyOut {
-    @builtin(position) position: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-};
-
-@vertex
-fn vs_copy(@builtin(vertex_index) vi: u32) -> CopyOut {
-    var quad = array<vec2<f32>, 4>(
-        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0),
-        vec2<f32>(-1.0,  1.0), vec2<f32>(1.0,  1.0)
-    );
-    var out: CopyOut;
-    out.position = vec4<f32>(quad[vi], 0.0, 1.0);
-    out.uv = vec2<f32>((quad[vi].x + 1.0) * 0.5, 1.0 - (quad[vi].y + 1.0) * 0.5);
-    return out;
-}
-
-@fragment
-fn fs_copy(in: CopyOut) -> @location(0) vec4<f32> {
-    let full_uv = u.proc_origin + in.uv * u.proc_size;
-    let src_uv = (full_uv - u.src_origin) / u.src_size;
-    return textureSample(t_atlas, s_atlas, src_uv);
+    let a = coverage * u.opacity;
+    return vec4<f32>(a, a, a, a);
 }

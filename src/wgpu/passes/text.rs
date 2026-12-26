@@ -11,13 +11,15 @@ use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
 
 use iced::wgpu::{
-    BindGroupLayout, BlendState, Buffer, BufferUsages, ColorTargetState, ColorWrites,
-    CommandEncoder, Device, FragmentState, LoadOp, MultisampleState, Operations,
-    PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState, PrimitiveTopology, Queue,
-    RenderPassColorAttachment, RenderPassDescriptor, RenderPipeline, RenderPipelineDescriptor,
-    Sampler, ShaderModuleDescriptor, ShaderSource, ShaderStages, StoreOp, TexelCopyBufferLayout,
-    Texture, TextureFormat, TextureUsages, TextureView, VertexAttribute, VertexBufferLayout,
-    VertexState, VertexStepMode,
+    BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
+    BindGroupLayoutEntry, BindingResource, BindingType, BlendState, Buffer, BufferBindingType,
+    BufferUsages, ColorTargetState, ColorWrites, CommandEncoder, Device, FragmentState, LoadOp,
+    MultisampleState, Operations, PipelineCompilationOptions, PipelineLayoutDescriptor,
+    PrimitiveState, PrimitiveTopology, Queue, RenderPassColorAttachment, RenderPassDescriptor,
+    RenderPipeline, RenderPipelineDescriptor, Sampler, SamplerBindingType, ShaderModuleDescriptor,
+    ShaderSource, ShaderStages, StoreOp, TexelCopyBufferLayout, Texture, TextureFormat,
+    TextureSampleType, TextureUsages, TextureView, TextureViewDimension, VertexAttribute,
+    VertexBufferLayout, VertexState, VertexStepMode,
 };
 use std::borrow::Cow;
 
@@ -177,8 +179,9 @@ impl Atlas {
 
 pub struct TextPass {
     pipeline: RenderPipeline,
-    copy_pipeline: RenderPipeline,
+    composite_pipeline: RenderPipeline,
     bgl: BindGroupLayout,
+    composite_bgl: BindGroupLayout,
     sampler: Sampler,
     atlas: Atlas,
 }
@@ -238,7 +241,7 @@ impl TextPass {
                 entry_point: Some("fs_main"),
                 targets: &[Some(ColorTargetState {
                     format,
-                    blend: Some(BlendState::ALPHA_BLENDING),
+                    blend: Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                     write_mask: ColorWrites::ALL,
                 })],
                 compilation_options: PipelineCompilationOptions::default(),
@@ -247,39 +250,48 @@ impl TextPass {
             multiview: None,
         });
 
-        let copy_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: Some("text-copy-layout"),
-            bind_group_layouts: &[&bgl],
-            push_constant_ranges: &[],
-        });
-        let copy_pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("text-copy-pipeline"),
-            layout: Some(&copy_layout),
-            vertex: VertexState {
-                module: &shader,
-                entry_point: Some("vs_copy"),
-                buffers: &[],
-                compilation_options: PipelineCompilationOptions::default(),
+        let texture_entry = |binding: u32| BindGroupLayoutEntry {
+            binding,
+            visibility: ShaderStages::FRAGMENT,
+            ty: BindingType::Texture {
+                sample_type: TextureSampleType::Float { filterable: true },
+                view_dimension: TextureViewDimension::D2,
+                multisampled: false,
             },
-            primitive: PrimitiveState {
-                topology: PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: MultisampleState::default(),
-            fragment: Some(FragmentState {
-                module: &shader,
-                entry_point: Some("fs_copy"),
-                targets: &[Some(ColorTargetState {
-                    format,
-                    blend: Some(BlendState::REPLACE),
-                    write_mask: ColorWrites::ALL,
-                })],
-                compilation_options: PipelineCompilationOptions::default(),
-            }),
-            cache: None,
-            multiview: None,
+            count: None,
+        };
+        let composite_bgl = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("text-composite-bgl"),
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                texture_entry(1),
+                texture_entry(2),
+                BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: ShaderStages::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
         });
+        let composite_pipeline = gpu::fullscreen_pipeline(
+            device,
+            include_str!("../shaders/text_composite.wgsl"),
+            Some("text-composite-pipeline"),
+            PrimitiveTopology::TriangleStrip,
+            format,
+            BlendState::REPLACE,
+            &composite_bgl,
+        );
 
         let sampler = device.create_sampler(&iced::wgpu::SamplerDescriptor {
             label: Some("text-sdf-sampler"),
@@ -295,8 +307,9 @@ impl TextPass {
 
         Self {
             pipeline,
-            copy_pipeline,
+            composite_pipeline,
             bgl,
+            composite_bgl,
             sampler,
             atlas,
         }
@@ -366,37 +379,9 @@ impl TextPass {
         proc: UvRect,
         src: UvRect,
         input: &TextureView,
+        glyphs: &TextureView,
         output: &TextureView,
     ) {
-        let copy_bg = gpu::standard_bind_group(
-            device,
-            &self.bgl,
-            uniform_buffer,
-            input,
-            &self.sampler,
-            Some("text-copy-bg"),
-        );
-        {
-            let mut copy = encoder.begin_render_pass(&RenderPassDescriptor {
-                label: Some("text-copy-pass"),
-                color_attachments: &[Some(RenderPassColorAttachment {
-                    view: output,
-                    resolve_target: None,
-                    ops: Operations {
-                        load: LoadOp::Clear(iced::wgpu::Color::TRANSPARENT),
-                        store: StoreOp::Store,
-                    },
-                    depth_slice: None,
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            copy.set_pipeline(&self.copy_pipeline);
-            copy.set_bind_group(0, &copy_bg, &[]);
-            copy.draw(0..4, 0..1);
-        }
-
         let full_w = tile.full_w as f32;
         let full_h = tile.full_h as f32;
         let uniforms = TextUniforms {
@@ -427,13 +412,57 @@ impl TextPass {
             Some("text-sdf-bg"),
         );
 
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("text-sdf-pass"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: glyphs,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Clear(iced::wgpu::Color::TRANSPARENT),
+                        store: StoreOp::Store,
+                    },
+                    depth_slice: None,
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.set_vertex_buffer(0, layer.instances.slice(..));
+            pass.draw(0..4, 0..layer.instance_count);
+        }
+
+        let composite_bg = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("text-composite-bg"),
+            layout: &self.composite_bgl,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buffer.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(input),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::TextureView(glyphs),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("text-sdf-pass"),
+            label: Some("text-composite-pass"),
             color_attachments: &[Some(RenderPassColorAttachment {
                 view: output,
                 resolve_target: None,
                 ops: Operations {
-                    load: LoadOp::Load,
+                    load: LoadOp::Clear(iced::wgpu::Color::TRANSPARENT),
                     store: StoreOp::Store,
                 },
                 depth_slice: None,
@@ -442,10 +471,9 @@ impl TextPass {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &bg, &[]);
-        pass.set_vertex_buffer(0, layer.instances.slice(..));
-        pass.draw(0..4, 0..layer.instance_count);
+        pass.set_pipeline(&self.composite_pipeline);
+        pass.set_bind_group(0, &composite_bg, &[]);
+        pass.draw(0..4, 0..1);
     }
 
     pub fn uniform_buffer(&self, device: &Device) -> Buffer {
