@@ -175,6 +175,9 @@ pub(crate) fn wheel_scale_msg(
 pub struct ViewProgram {
     offset: Vec2,
     image_size: Vec2,
+    /// Each crop's framing as of the last image, kept across clear_media so
+    /// the next image does not reset every crop to the whole frame.
+    cleared_framing: Option<Vec<Option<[f32; 4]>>>,
     scale: Scale,
     pixel_ratio: f32,
     fit_enlarges: bool,
@@ -233,6 +236,7 @@ impl Default for ViewProgram {
         Self {
             offset: Vec2::ZERO,
             image_size: Vec2::ZERO,
+            cleared_framing: None,
             scale: Scale::default(),
             pixel_ratio: 1.0,
             fit_enlarges: false,
@@ -287,6 +291,12 @@ impl ViewProgram {
     }
 
     fn crop_fractions(&self) -> Vec<Option<[f32; 4]>> {
+        if self.image_size().is_none()
+            && let Some(f) = &self.cleared_framing
+            && f.len() == self.modifiers.len()
+        {
+            return f.clone();
+        }
         match self.image_size() {
             Some((w, h)) => crop_fractions_of(&self.modifiers, ImageSpec::new(w, h)),
             None => vec![None; self.modifiers.len()],
@@ -555,6 +565,7 @@ impl ViewProgram {
 
     fn set_display_image(&mut self, data: Arc<ImageData>) {
         let framing = self.crop_fractions();
+        self.cleared_framing = None;
         self.image_size = vec2(data.width as f32, data.height as f32);
         self.image = Some(data);
         self.animation = None;
@@ -600,6 +611,7 @@ impl ViewProgram {
         anim.set_speed(self.animation_speed);
         let first = Arc::clone(anim.current_image());
         let framing = self.crop_fractions();
+        self.cleared_framing = None;
         self.image_size = vec2(first.width as f32, first.height as f32);
         self.image = Some(first);
         self.animation = Some(anim);
@@ -612,27 +624,48 @@ impl ViewProgram {
     }
 
     pub fn set_cursor_pos(&mut self, pos: Option<Vec2>) {
-        let on_image = |p: Vec2| p.cmpge(Vec2::ZERO).all() && p.cmplt(self.image_size).all();
         if !self.panning
             && let Some(new_pos) = pos
                 .and_then(|p| self.screen_to_image_coords(p))
-                .filter(|p| on_image(*p))
+                .filter(|p| self.in_document(*p))
         {
             self.cursor_image_pos = Some(new_pos);
         }
     }
 
+    /// Whether a source point is on the document as shown: inside the source,
+    /// and inside every crop unless the original is shown.
+    fn in_document(&self, p: Vec2) -> bool {
+        if !(p.cmpge(Vec2::ZERO).all() && p.cmplt(self.image_size).all()) {
+            return false;
+        }
+        if !self.readout_uses_modifiers() {
+            return true;
+        }
+        let (w, h) = (self.image_size.x as u32, self.image_size.y as u32);
+        let out = chain_output_spec(ImageSpec::new(w, h), &plan_modifiers(&self.modifiers));
+        let (dx, dy) = self.source_to_doc(p.x.floor() as f64, p.y.floor() as f64);
+        let (dx, dy) = (dx.floor(), dy.floor());
+        dx >= 0.0 && dy >= 0.0 && dx < out.w as f64 && dy < out.h as f64
+    }
+
+    /// The readout follows what is on screen, so it ignores the stack while
+    /// the original is shown.
+    fn readout_uses_modifiers(&self) -> bool {
+        !self.show_original && self.has_any_visible_modifier()
+    }
+
     /// The displayed color under a point of the viewport, or None off the image.
     pub fn color_at(&self, screen: Vec2) -> Option<[u8; 4]> {
         let img = self.screen_to_image_coords(screen)?;
-        if !(img.cmpge(Vec2::ZERO).all() && img.cmplt(self.image_size).all()) {
+        if !self.in_document(img) {
             return None;
         }
         self.sample_source_pixel(img.x as u32, img.y as u32)
     }
 
     fn sample_source_pixel(&self, px: u32, py: u32) -> Option<[u8; 4]> {
-        if self.has_any_visible_modifier() {
+        if self.readout_uses_modifiers() {
             self.with_rasters(
                 self.image_size.x as u32,
                 self.image_size.y as u32,
@@ -1202,15 +1235,10 @@ impl ViewProgram {
     pub fn color_at_window(&self, window_pos: Vec2) -> Option<[u8; 4]> {
         let local = window_pos - vec2(self.bounds.x, self.bounds.y);
         let img = self.screen_to_image_coords(local)?;
-        if img.x < 0.0 || img.y < 0.0 || img.x >= self.image_size.x || img.y >= self.image_size.y {
+        if !self.in_document(img) {
             return None;
         }
-        let (px, py) = (img.x as u32, img.y as u32);
-        self.with_rasters(
-            self.image_size.x as u32,
-            self.image_size.y as u32,
-            |text, drawing| self.sample_pixel(text, drawing, px, py),
-        )
+        self.sample_source_pixel(img.x as u32, img.y as u32)
     }
 
     pub fn export_data(&self) -> Option<ExportData> {
@@ -1288,6 +1316,7 @@ impl ViewProgram {
         image.id.hash(&mut hasher);
         self.rotation.hash(&mut hasher);
         self.mirrored.hash(&mut hasher);
+        self.show_original.hash(&mut hasher);
         hash_modifiers(&self.modifiers).hash(&mut hasher);
         Some(hasher.finish())
     }
@@ -1353,7 +1382,7 @@ impl ViewProgram {
 
         let mut pixels = vec![0u8; (size * size * 4) as usize];
 
-        if !self.has_any_visible_modifier() {
+        if !self.readout_uses_modifiers() {
             for row in 0..size as i64 {
                 for col in 0..size as i64 {
                     let (x, y) = coord(row, col);
@@ -1496,6 +1525,9 @@ impl ViewProgram {
     }
 
     pub fn clear_media(&mut self) {
+        if self.image_size().is_some() {
+            self.cleared_framing = Some(self.crop_fractions());
+        }
         self.release_image_pixels();
         self.image = None;
         self.image_size = Vec2::ZERO;
@@ -2700,6 +2732,80 @@ mod eyedropper_resize_tests {
             Some((20, 30)),
             "above the image the readout jumped to an edge pixel the cursor is \
              not on"
+        );
+    }
+
+    fn crop_at(x: f32, y: f32, w: f32, h: f32) -> Modifier {
+        Modifier::new(ModifierKind::Crop(crate::modifiers::kinds::Crop {
+            x,
+            y,
+            width: w,
+            height: h,
+        }))
+    }
+
+    #[test]
+    fn beside_a_crop_the_readout_keeps_the_last_pixel_hovered() {
+        let (w, h) = (64u32, 48u32);
+        let mut program = program_with(vec![crop_at(0.0, 0.0, 32.0, 48.0)], w, h);
+        program.set_bounds(Rectangle::new(
+            iced::Point::ORIGIN,
+            iced::Size::new(640.0, 960.0),
+        ));
+        program.fit();
+        let doc = |program: &ViewProgram, dx: f32, dy: f32| {
+            program
+                .image_uv_to_screen(vec2(dx / 32.0, dy / 48.0))
+                .expect("on screen")
+        };
+
+        program.set_cursor_pos(Some(doc(&program, 20.5, 30.5)));
+        assert_eq!(program.cursor_info().map(|i| (i.0, i.1)), Some((20, 30)));
+
+        program.set_cursor_pos(Some(doc(&program, 40.5, 30.5)));
+        assert_eq!(
+            program.cursor_info().map(|i| (i.0, i.1)),
+            Some((20, 30)),
+            "beside the cropped document the readout vanished"
+        );
+    }
+
+    #[test]
+    fn while_the_original_is_shown_the_readout_shows_it_too() {
+        let (w, h) = (64u32, 48u32);
+        let invert = Modifier::new(ModifierKind::Invert(crate::modifiers::kinds::Invert {
+            amount: 1.0,
+        }));
+        let mut program = program_with(vec![invert], w, h);
+        program.cursor_image_pos = Some(vec2(20.5, 30.5));
+        let edited = program.cursor_info().expect("readout").3;
+        program.set_show_original(true);
+        let (_, _, _, shown) = program.cursor_info().expect("readout");
+        assert_eq!(
+            shown[0],
+            (30 * 4) as u8,
+            "the readout shows the edited pixel"
+        );
+        assert_ne!(shown, edited);
+        let grid = program.cursor_pixels(3).expect("loupe");
+        assert_eq!(
+            &grid[16..19],
+            &shown[..3],
+            "the loupe shows the edited pixel"
+        );
+    }
+
+    #[test]
+    fn a_crop_keeps_its_framing_across_clearing_the_media() {
+        let (w, h) = (64u32, 48u32);
+        let mut program = program_with(vec![crop_at(10.0, 5.0, 30.0, 20.0)], w, h);
+        program.clear_media();
+        program.set_image(ImageData::new(banded(w, h), w, h));
+        let c = program.modifiers[0].kind.as_crop().expect("crop");
+        assert_eq!(
+            (c.x, c.y, c.width, c.height),
+            (10.0, 5.0, 30.0, 20.0),
+            "clearing the media widened the crop to the whole frame"
         );
     }
 
