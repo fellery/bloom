@@ -1678,6 +1678,40 @@ fn scale_chain_params(chain: &mut [Modifier], k: f32) {
     }
 }
 
+fn prescale_chain(chain: &mut [Modifier], from: ImageSpec, to: ImageSpec) {
+    use crate::modifiers::ModifierKind;
+    let inputs = stage_inputs(from, chain);
+    let crops = crop_fractions_of(chain, from);
+    for (m, input) in chain.iter_mut().zip(&inputs) {
+        if let Some(r) = m.kind.as_resize_mut()
+            && r.mode == ResizeMode::Pixels
+        {
+            let out = r.output_for(*input);
+            *r = Resize {
+                mode: ResizeMode::Percent,
+                width: out.w as f32 * 100.0 / input.w.max(1) as f32,
+                height: out.h as f32 * 100.0 / input.h.max(1) as f32,
+                filter: r.filter,
+                lock_aspect: false,
+            };
+        }
+    }
+    for i in 0..chain.len() {
+        let Some([fx, fy, fw, fh]) = crops[i] else {
+            continue;
+        };
+        let input = stage_inputs(to, &chain[..=i])[i];
+        let (w, h) = (input.w as f32, input.h as f32);
+        if let ModifierKind::Crop(c) = &mut chain[i].kind {
+            c.x = (fx * w).round().clamp(0.0, (w - 1.0).max(0.0));
+            c.y = (fy * h).round().clamp(0.0, (h - 1.0).max(0.0));
+            c.width = (fw * w).round().clamp(1.0, w - c.x);
+            c.height = (fh * h).round().clamp(1.0, h - c.y);
+        }
+    }
+    scale_chain_params(chain, to.w as f32 / from.w.max(1) as f32);
+}
+
 pub(crate) fn compute_subsampled_histogram(
     pixels: &[u8],
     width: u32,
@@ -1712,22 +1746,12 @@ pub(crate) fn compute_subsampled_histogram(
             .sqrt()
             .ceil()
             .max(2.0) as usize;
-        for m in chain.iter_mut() {
-            if let Some(r) = m.kind.as_resize_mut()
-                && r.mode == ResizeMode::Pixels
-            {
-                let out = r.output_for(ImageSpec::new(width, height));
-                *r = Resize {
-                    mode: ResizeMode::Percent,
-                    width: out.w as f32 * 100.0 / width.max(1) as f32,
-                    height: out.h as f32 * 100.0 / height.max(1) as f32,
-                    filter: r.filter,
-                    lock_aspect: false,
-                };
-            }
-        }
         let (small, sw, sh) = subsample_source(pixels, width, height, stride);
-        scale_chain_params(&mut chain, sw as f32 / width.max(1) as f32);
+        prescale_chain(
+            &mut chain,
+            ImageSpec::new(width, height),
+            ImageSpec::new(sw, sh),
+        );
         shrunk = Some(small);
         (width, height) = (sw, sh);
     }
@@ -2785,6 +2809,71 @@ mod histogram_cost_tests {
             large / small.max(1e-9),
             small * 1000.0,
             large * 1000.0
+        );
+    }
+
+    fn crop(x: f32, y: f32, w: f32, h: f32) -> Modifier {
+        Modifier::new(ModifierKind::Crop(crate::modifiers::kinds::Crop {
+            x,
+            y,
+            width: w,
+            height: h,
+        }))
+    }
+
+    #[test]
+    fn a_prescaled_chain_makes_the_same_document_smaller() {
+        let from = ImageSpec::new(3000, 2000);
+        let to = ImageSpec::new(1000, 667);
+        let px = Modifier::new(ModifierKind::Resize(Resize {
+            mode: ResizeMode::Pixels,
+            width: 750.0,
+            height: 1000.0,
+            filter: ResizeFilter::Lanczos,
+            lock_aspect: false,
+        }));
+        for (label, mut chain) in [
+            ("crop", vec![crop(1500.0, 0.0, 1500.0, 2000.0)]),
+            ("crop+resize", vec![crop(1500.0, 0.0, 1500.0, 2000.0), px]),
+            (
+                "crop+crop",
+                vec![
+                    crop(1500.0, 0.0, 1500.0, 2000.0),
+                    crop(300.0, 400.0, 600.0, 800.0),
+                ],
+            ),
+        ] {
+            let before = chain_output_spec(from, &plan_modifiers(&chain));
+            prescale_chain(&mut chain, from, to);
+            let after = chain_output_spec(to, &plan_modifiers(&chain));
+            let k = to.w as f32 / from.w as f32;
+            for (b, a) in [(before.w, after.w), (before.h, after.h)] {
+                assert!(
+                    (a as f32 - b as f32 * k).abs() <= 2.0,
+                    "{label}: {before:?} shrunk by {k} should be about {}, got {after:?}",
+                    b as f32 * k
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_crop_on_a_large_photo_narrows_the_histogram() {
+        let (w, h) = (3000u32, 2000u32);
+        let mut pixels = vec![255u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w / 2 {
+                let o = ((y * w + x) * 4) as usize;
+                pixels[o..o + 3].fill(0);
+            }
+        }
+        let (r, _, _) =
+            compute_subsampled_histogram(&pixels, w, h, &[crop(1500.0, 0.0, 1500.0, 2000.0)]);
+        let dark: u64 = r[..128].iter().map(|&c| c as u64).sum();
+        let total: u64 = r.iter().map(|&c| c as u64).sum();
+        assert!(
+            total > 1000 && dark * 100 <= total,
+            "the crop keeps only the white half, but {dark} of {total} samples are dark"
         );
     }
 
