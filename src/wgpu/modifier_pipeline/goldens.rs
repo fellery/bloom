@@ -1177,6 +1177,56 @@ fn roi_resize_mid_chain_partial_viewport() {
 }
 
 #[test]
+fn roi_resize_narrowed_in_width_only_partial_viewport() {
+    use crate::modifiers::kinds::{Resize, ResizeFilter, ResizeMode};
+    let chain = vec![Modifier::new(ModifierKind::Resize(Resize {
+        mode: ResizeMode::Percent,
+        width: 25.0,
+        height: 100.0,
+        filter: ResizeFilter::Lanczos,
+        lock_aspect: false,
+    }))];
+    run_resize_roi_golden("roi/resize-width-only", &chain, 1024, 0.42, 4, 2048, 2048);
+}
+
+#[test]
+fn bands_are_invisible_in_a_resize_at_reduced_quality() {
+    let _serialize = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((device, queue)) = try_device() else {
+        return;
+    };
+    let (w, h) = (512u32, 384u32);
+    let chain = vec![resize_half()];
+    let mut outs: Vec<Vec<u8>> = Vec::new();
+    let stripes: Vec<u8> = (0..w * h)
+        .flat_map(|i| {
+            let v = if (i / w / 3) % 2 == 0 { 0 } else { 255 };
+            [v, v, v, 255]
+        })
+        .collect();
+    for band in [None, Some(16)] {
+        let image = ImageData::new(stripes.clone(), w, h);
+        let mut source = make_source(&device, &queue, &image, None);
+        source.physical_scale = 0.4;
+        let mut mp = ModifierPipeline::new(&device, w, h);
+        mp.band_h_override = band;
+        converge(&mut mp, &device, &queue, &source, &chain, "resize-bands");
+        let o = mp.tile_outputs[0].as_ref().expect("output");
+        assert!(
+            o.quality_scale < 1.0,
+            "the render was not at reduced quality"
+        );
+        outs.push(assemble_scaled(&device, &queue, &mp, &source, 0.5));
+    }
+    let (max_d, pct) = diff_stats(&outs[0], &outs[1], 1);
+    assert!(
+        max_d <= 1,
+        "a resize rendered in 16-row bands differs from one band: max diff {max_d} \
+         ({pct:.3}% over), so the bands do not fetch the rows the filter reaches"
+    );
+}
+
+#[test]
 fn roi_upscale_trailing_partial_viewport() {
     let mut chain = blur_chain();
     chain.push(resize_double());

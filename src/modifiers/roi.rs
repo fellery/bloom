@@ -78,18 +78,19 @@ pub fn unmap_stage(
     }
 }
 
-pub fn step_class_for(kind: &ModifierKind, in_h: u32, out_h: u32) -> StepClass {
+/// A resize's apron covers its filter at the stronger of its two reductions:
+/// it is one value for both axes, so taking only the vertical ratio left a
+/// resize narrowed in width alone under-fetching at the region's sides.
+pub fn step_class_for(
+    kind: &ModifierKind,
+    input: crate::modifiers::plan::ImageSpec,
+    output: crate::modifiers::plan::ImageSpec,
+) -> StepClass {
     if let Some(r) = kind.as_resize() {
-        let scale = if in_h == 0 {
-            1.0
-        } else {
-            out_h as f32 / in_h as f32
-        };
-        let widen = if scale > 0.0 && scale < 1.0 {
-            1.0 / scale
-        } else {
-            1.0
-        };
+        let reduction = |i: u32, o: u32| if o == 0 { 1.0 } else { i as f32 / o as f32 };
+        let widen = reduction(input.w, output.w)
+            .max(reduction(input.h, output.h))
+            .max(1.0);
         return StepClass::Kernel {
             apron_px: r.filter.radius() * widen,
             separable: true,

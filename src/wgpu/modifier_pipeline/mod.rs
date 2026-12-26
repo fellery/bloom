@@ -288,6 +288,8 @@ pub struct ModifierPipeline {
     exec_slab_pool: Vec<Option<ScratchTarget>>,
     #[cfg(test)]
     pub(super) elided_crop_copies: u32,
+    #[cfg(test)]
+    pub(super) band_h_override: Option<u32>,
 
     format: TextureFormat,
     pub width: u32,
@@ -378,6 +380,8 @@ impl ModifierPipeline {
             exec_slab_pool: Vec::new(),
             #[cfg(test)]
             elided_crop_copies: 0,
+            #[cfg(test)]
+            band_h_override: None,
             format,
             width,
             height,

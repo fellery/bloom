@@ -82,7 +82,7 @@ pub(crate) fn source_rows_for_band(
         let (in_h, out_h) = (spec.input.h, spec.output.h);
         let class = match item {
             PlanItem::Fused(_) => StepClass::Pointwise,
-            PlanItem::Step(_, m) => step_class_for(&m.kind, in_h, out_h),
+            PlanItem::Step(_, m) => step_class_for(&m.kind, spec.input, spec.output),
         };
         if let PlanItem::Step(_, m) = item
             && let StageTransform::Translate { y, .. } = m.kind.stage_transform(spec.input)
@@ -105,7 +105,7 @@ pub(crate) fn chain_apron_rows(source: ImageSpec, plan: &[PlanItem]) -> u32 {
         .zip(&specs)
         .map(|(item, spec)| match item {
             PlanItem::Fused(_) => 0,
-            PlanItem::Step(_, m) => match step_class_for(&m.kind, spec.input.h, spec.output.h) {
+            PlanItem::Step(_, m) => match step_class_for(&m.kind, spec.input, spec.output) {
                 StepClass::Kernel { apron_px, .. } => apron_px.ceil().max(0.0) as u32,
                 _ => 0,
             },
@@ -118,7 +118,7 @@ pub(crate) fn plan_is_bandable(source: ImageSpec, plan: &[PlanItem]) -> bool {
     plan.iter().zip(&specs).all(|(item, spec)| match item {
         PlanItem::Fused(_) => true,
         PlanItem::Step(_, m) => !matches!(
-            step_class_for(&m.kind, spec.input.h, spec.output.h),
+            step_class_for(&m.kind, spec.input, spec.output),
             StepClass::WholeFrame
                 | StepClass::Scanline { dir: (_, 1..) }
                 | StepClass::Scanline {
@@ -170,7 +170,7 @@ pub(crate) fn render_band(
     for (item, spec) in plan.iter().zip(&specs) {
         let class = match item {
             PlanItem::Fused(_) => StepClass::Pointwise,
-            PlanItem::Step(_, m) => step_class_for(&m.kind, spec.input.h, spec.output.h),
+            PlanItem::Step(_, m) => step_class_for(&m.kind, spec.input, spec.output),
         };
         cur = apply_stage_banded(
             item,

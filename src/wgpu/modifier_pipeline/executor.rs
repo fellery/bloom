@@ -66,6 +66,25 @@ fn snap_region(r: RegionPx, pitch: f32, w: f32, h: f32) -> RegionPx {
     )
 }
 
+/// The apron a stage needs at a processing scale, in image pixels. A blur's
+/// radius is scaled with the image, so its apron holds in image pixels at any
+/// scale. The resample pass instead reaches its filter radius in *processed*
+/// texels, each 1/scale image pixels wide, so at reduced quality it reads past
+/// an apron sized in image pixels and clamps to the region's edge row, which
+/// showed as a seam between bands.
+fn at_quality(class: StepClass, resample: bool, scale: f32) -> StepClass {
+    match class {
+        StepClass::Kernel {
+            apron_px,
+            separable,
+        } if resample && scale > 0.0 && scale < 1.0 => StepClass::Kernel {
+            apron_px: apron_px / scale,
+            separable,
+        },
+        c => c,
+    }
+}
+
 fn rect_dims(r: RegionPx, scale: f32) -> (u32, u32) {
     (
         ((((r[2] - r[0]) * scale).round()) as u32).max(1),
@@ -421,9 +440,18 @@ impl ModifierPipeline {
             .zip(&specs)
             .map(|(p, spec)| match p {
                 PlanItem::Fused(_) => StepClass::Pointwise,
-                PlanItem::Step(_, m) => roi::step_class_for(&m.kind, spec.input.h, spec.output.h),
+                PlanItem::Step(_, m) => roi::step_class_for(&m.kind, spec.input, spec.output),
             })
             .collect();
+        let resamples: Vec<bool> = plan
+            .iter()
+            .zip(&specs)
+            .map(|(p, spec)| {
+                matches!(p, PlanItem::Step(_, m)
+                    if m.kind.as_resize().is_some() && spec.input != spec.output)
+            })
+            .collect();
+        let class_at = |k: usize, scale: f32| at_quality(classes[k], resamples[k], scale);
 
         let limit_dim = device.limits().max_texture_dimension_2d;
         let mut fit_scale = if downscale { quality_scale } else { 1.0 };
@@ -437,7 +465,7 @@ impl ModifierPipeline {
             let mut ok = fits(cur);
             for k in (0..classes.len()).rev() {
                 cur = snap_region(
-                    roi::input_needed(classes[k], cur, full_w, full_h),
+                    roi::input_needed(class_at(k, fit_scale), cur, full_w, full_h),
                     pitch,
                     full_w,
                     full_h,
@@ -602,9 +630,8 @@ impl ModifierPipeline {
 
         if any_stale {
             let (su_w, su_h) = rect_dims(u_px, scale);
-            let max_r_px = classes
-                .iter()
-                .filter_map(|c| match c {
+            let max_r_px = (0..classes.len())
+                .filter_map(|k| match class_at(k, scale) {
                     StepClass::Kernel { apron_px, .. } => {
                         Some((apron_px * scale).min(MAX_KERNEL_RADIUS_PX))
                     }
@@ -620,6 +647,8 @@ impl ModifierPipeline {
                 let frame_band = su_h.div_ceil(MAX_BLUR_FRAMES);
                 budget_band.max(frame_band)
             };
+            #[cfg(test)]
+            let band_h = self.band_h_override.unwrap_or(band_h);
             if self.exec_band_cursor >= su_h {
                 self.exec_band_cursor = 0;
             }
@@ -661,7 +690,7 @@ impl ModifierPipeline {
                 };
                 let back = |r: RegionPx| -> RegionPx {
                     snap_region(
-                        roi::input_needed(classes[k], to_input(r), iw, ih),
+                        roi::input_needed(class_at(k, scale), to_input(r), iw, ih),
                         pitch,
                         iw,
                         ih,
