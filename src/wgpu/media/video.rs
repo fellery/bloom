@@ -83,16 +83,30 @@ pub const VIDEO_EXTENSIONS: &[&str] = &[
 
 pub const VIDEO_SCRUB_STEPS: usize = 1000;
 
-const MAX_FRAMES: usize = 16;
+const MIB: usize = 1024 * 1024;
 
-const FRAME_BUFFER_MIN: usize = 8;
-const FRAME_BUFFER_MAX: usize = 48;
-const FRAME_BUFFER_BUDGET_BYTES: usize = 384 * 1024 * 1024;
-
-fn frame_buffer_len(width: u32, height: u32) -> usize {
+/// How many whole RGBA frames of this size fit in `budget`, within [min, max].
+/// Every queue of decoded frames is sized this way: a count alone lets 4K and
+/// 8K video hold gigabytes.
+fn frames_within(budget: usize, width: u32, height: u32, min: usize, max: usize) -> usize {
     let frame_bytes = (width as usize * height as usize * 4).max(1);
-    let by_budget = FRAME_BUFFER_BUDGET_BYTES / frame_bytes;
-    by_budget.clamp(FRAME_BUFFER_MIN, FRAME_BUFFER_MAX)
+    (budget / frame_bytes).clamp(min, max)
+}
+
+/// Decoded frames waiting in the channel for the UI.
+fn frame_buffer_len(width: u32, height: u32) -> usize {
+    frames_within(384 * MIB, width, height, 4, 48)
+}
+
+/// Frames the decoder holds back while the channel is full, so it can keep
+/// reading audio.
+fn pending_len(width: u32, height: u32) -> usize {
+    frames_within(256 * MIB, width, height, 4, 24)
+}
+
+/// Frames the UI keeps for stepping backward.
+fn history_len(width: u32, height: u32) -> usize {
+    frames_within(256 * MIB, width, height, 4, 16)
 }
 
 fn err(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> ImageError {
@@ -260,6 +274,11 @@ impl VideoState {
         &self.info
     }
 
+    #[cfg(test)]
+    pub(crate) fn current_pixels(&self) -> Arc<Vec<u8>> {
+        self.current.pixels_snapshot()
+    }
+
     pub fn duration(&self) -> Duration {
         self.info.duration
     }
@@ -349,7 +368,7 @@ impl VideoState {
 
     fn push_frame(&mut self, f: VideoFrame) {
         self.frames.push_back((f.data, f.pts));
-        if self.frames.len() > MAX_FRAMES {
+        if self.frames.len() > history_len(self.info.width, self.info.height) {
             self.frames.pop_front();
             self.cursor = self.cursor.saturating_sub(1);
         }
@@ -594,6 +613,35 @@ fn init_ffmpeg() -> Result<(), ImageError> {
     Ok(())
 }
 
+/// The size to show a video at: its stored size stretched by the sample aspect
+/// ratio, so anamorphic video (DVD, HDV) has square pixels. A ratio above 1
+/// widens the frame and one below 1 makes it taller, so no stored pixel is lost.
+pub(crate) fn display_size(
+    stream: &ffmpeg::format::stream::Stream,
+    decoder: &ffmpeg::decoder::Video,
+) -> (u32, u32) {
+    let (w, h) = (decoder.width(), decoder.height());
+    // SAFETY: the stream pointer is valid for the stream's lifetime.
+    let from_stream = unsafe { (*stream.as_ptr()).sample_aspect_ratio };
+    let sar = if from_stream.num > 0 && from_stream.den > 0 {
+        from_stream.num as f64 / from_stream.den as f64
+    } else {
+        let r = decoder.aspect_ratio();
+        if r.numerator() > 0 && r.denominator() > 0 {
+            r.numerator() as f64 / r.denominator() as f64
+        } else {
+            1.0
+        }
+    };
+    if (sar - 1.0).abs() < 1e-3 || w == 0 || h == 0 {
+        (w, h)
+    } else if sar > 1.0 {
+        ((w as f64 * sar).round() as u32, h)
+    } else {
+        (w, (h as f64 / sar).round() as u32)
+    }
+}
+
 pub fn probe_video(path: &Path) -> Result<VideoInfo, ImageError> {
     init_ffmpeg()?;
     let ictx = ffmpeg::format::input(path).map_err(err)?;
@@ -650,10 +698,11 @@ pub fn probe_video(path: &Path) -> Result<VideoInfo, ImageError> {
         }
     }
 
+    let (width, height) = display_size(&stream, &decoder);
     Ok(VideoInfo {
         path: path.to_path_buf(),
-        width: decoder.width(),
-        height: decoder.height(),
+        width,
+        height,
         duration,
         avg_fps,
         frame_count: stream.frames().max(0) as u64,
@@ -760,8 +809,6 @@ enum Flow {
     Seek(Duration, bool),
 }
 
-const MAX_PENDING_FRAMES: usize = 24;
-
 const MAX_SEEK_LEAD: Duration = Duration::from_secs(8);
 
 fn drain_pending(frame_tx: &Sender<VideoFrame>, pending: &mut VecDeque<VideoFrame>) -> Flow {
@@ -783,6 +830,7 @@ fn send_frame(
     cmd_rx: &Receiver<VideoCommand>,
     pending: &mut VecDeque<VideoFrame>,
     frame: VideoFrame,
+    max_pending: usize,
 ) -> Flow {
     match drain_pending(frame_tx, pending) {
         Flow::Continue => {}
@@ -790,7 +838,7 @@ fn send_frame(
     }
     if !pending.is_empty() {
         pending.push_back(frame);
-        while pending.len() >= MAX_PENDING_FRAMES {
+        while pending.len() >= max_pending {
             match blocking_send_front(frame_tx, cmd_rx, pending) {
                 Flow::Continue => {}
                 other => return other,
@@ -1005,6 +1053,7 @@ fn run_decode(
     let mut seek_target = Duration::ZERO;
     let mut pending_seek: Option<(Duration, bool)> = None;
     let mut pending_frames: VecDeque<VideoFrame> = VecDeque::new();
+    let max_pending = pending_len(info.width, info.height);
     let mut lead = Duration::ZERO;
     let mut retry = false;
     let mut verify_landing = false;
@@ -1075,7 +1124,7 @@ fn run_decode(
                     else {
                         continue;
                     };
-                    match send_frame(frame_tx, cmd_rx, &mut pending_frames, frame) {
+                    match send_frame(frame_tx, cmd_rx, &mut pending_frames, frame, max_pending) {
                         Flow::Continue => {}
                         Flow::Stop => return Ok(()),
                         Flow::Seek(target, precise) => {
@@ -1145,7 +1194,7 @@ fn run_decode(
             let Ok(frame) = build_frame(&mut scaler, &decoded, &mut rgba, pts, epoch) else {
                 continue;
             };
-            match send_frame(frame_tx, cmd_rx, &mut pending_frames, frame) {
+            match send_frame(frame_tx, cmd_rx, &mut pending_frames, frame, max_pending) {
                 Flow::Continue => {}
                 Flow::Stop => return Ok(()),
                 Flow::Seek(target, precise) => {
@@ -1200,14 +1249,66 @@ fn ts_to_duration(ts: Option<i64>, tb: f64) -> Duration {
     Duration::from_secs_f64(ts.unwrap_or(0).max(0) as f64 * tb)
 }
 
-struct FrameScaler {
+type ScalerKey = (Pixel, u32, u32, ffmpeg::color::Space, ffmpeg::color::Range);
+
+pub(crate) struct FrameScaler {
     out: (u32, u32),
-    from: Option<(Pixel, u32, u32)>,
+    from: Option<ScalerKey>,
     scaler: Option<Scaler>,
 }
 
+/// The YUV matrix to decode with: the frame's own, or for an untagged frame
+/// BT.709 at HD sizes and BT.601 below, as other players guess.
+fn decode_matrix(space: ffmpeg::color::Space, height: u32) -> ffmpeg::color::Space {
+    use ffmpeg::color::Space;
+    match space {
+        Space::Unspecified | Space::Reserved if height >= 720 => Space::BT709,
+        Space::Unspecified | Space::Reserved => Space::BT470BG,
+        s => s,
+    }
+}
+
+/// Tells swscale the frame's matrix and range. Without this it assumes BT.601
+/// limited range for every YUV format, which shifts the hues of HD video and
+/// lifts the blacks of full-range video.
+fn set_colorspace(scaler: &mut Scaler, key: ScalerKey) {
+    use ffmpeg::ffi;
+    let (format, _, height, space, range) = key;
+    // SAFETY: av_pix_fmt_desc_get returns a static descriptor or null.
+    let desc = unsafe { ffi::av_pix_fmt_desc_get(format.into()) };
+    if desc.is_null() {
+        return;
+    }
+    // SAFETY: desc is non-null and points to a static descriptor.
+    let flags = unsafe { (*desc).flags };
+    let channels = unsafe { (*desc).nb_components };
+    if flags & ffi::AV_PIX_FMT_FLAG_RGB as u64 != 0 || channels < 3 {
+        return;
+    }
+    let matrix = ffi::AVColorSpace::from(decode_matrix(space, height)) as i32;
+    let full = range == ffmpeg::color::Range::JPEG
+        || matches!(
+            format,
+            Pixel::YUVJ420P | Pixel::YUVJ422P | Pixel::YUVJ444P | Pixel::YUVJ440P | Pixel::YUVJ411P
+        );
+    // SAFETY: the context is live for the call, and sws_getCoefficients
+    // returns a static table for any index (an unknown one gives BT.601).
+    unsafe {
+        ffi::sws_setColorspaceDetails(
+            scaler.as_mut_ptr(),
+            ffi::sws_getCoefficients(matrix),
+            full as i32,
+            ffi::sws_getCoefficients(ffi::SWS_CS_DEFAULT),
+            1,
+            0,
+            1 << 16,
+            1 << 16,
+        );
+    }
+}
+
 impl FrameScaler {
-    fn new(width: u32, height: u32) -> Self {
+    pub(crate) fn new(width: u32, height: u32) -> Self {
         Self {
             out: (width, height),
             from: None,
@@ -1215,28 +1316,34 @@ impl FrameScaler {
         }
     }
 
-    fn run(
+    pub(crate) fn run(
         &mut self,
         frame: &ffmpeg::frame::Video,
         rgba: &mut ffmpeg::frame::Video,
     ) -> Result<(), ImageError> {
-        let from = (frame.format(), frame.width(), frame.height());
+        let from = (
+            frame.format(),
+            frame.width(),
+            frame.height(),
+            frame.color_space(),
+            frame.color_range(),
+        );
         if self.from != Some(from) || self.scaler.is_none() {
             if from.0 == Pixel::None || from.1 == 0 || from.2 == 0 {
                 return Err(err("decoded frame has no pixel format or size"));
             }
-            self.scaler = Some(
-                Scaler::get(
-                    from.0,
-                    from.1,
-                    from.2,
-                    Pixel::RGBA,
-                    self.out.0,
-                    self.out.1,
-                    Flags::BILINEAR,
-                )
-                .map_err(err)?,
-            );
+            let mut scaler = Scaler::get(
+                from.0,
+                from.1,
+                from.2,
+                Pixel::RGBA,
+                self.out.0,
+                self.out.1,
+                Flags::BILINEAR,
+            )
+            .map_err(err)?;
+            set_colorspace(&mut scaler, from);
+            self.scaler = Some(scaler);
             self.from = Some(from);
         }
         self.scaler
@@ -1320,6 +1427,102 @@ mod tests {
             let _ = tx.send(result);
         });
         rx.recv_timeout(limit).ok()
+    }
+
+    /// A lossless 4:4:4 clip of solid `color`, encoded with the given matrix
+    /// and range and tagged with them, decoded back to its first frame.
+    fn decoded_color(name: &str, color: &str, matrix: &str, range: &str) -> Option<[u8; 3]> {
+        let path = clip(
+            name,
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("color=c={color}:size=64x64:rate=10:duration=1"),
+                "-vf",
+                &format!("scale=out_color_matrix={matrix}:out_range={range},format=yuv444p"),
+                "-colorspace",
+                matrix,
+                "-color_range",
+                range,
+                "-c:v",
+                "ffv1",
+            ],
+        )?;
+        let v = VideoState::new(probe_video(&path).expect("probe")).expect("open");
+        let px = v.current.pixels_snapshot();
+        let o = (32 * 64 + 32) * 4;
+        Some([px[o], px[o + 1], px[o + 2]])
+    }
+
+    fn assert_close(what: &str, got: [u8; 3], want: [u8; 3]) {
+        let worst = (0..3).map(|i| got[i].abs_diff(want[i])).max().unwrap();
+        assert!(worst <= 3, "{what}: decoded {got:?}, expected {want:?}");
+    }
+
+    #[test]
+    fn a_bt709_video_decodes_with_the_bt709_matrix() {
+        for (color, want) in [
+            ("0xC02020", [0xC0, 0x20, 0x20]),
+            ("0x20C020", [0x20, 0xC0, 0x20]),
+        ] {
+            let Some(got) = decoded_color(&format!("bt709_{color}.mkv"), color, "bt709", "tv")
+            else {
+                return;
+            };
+            assert_close(&format!("bt709 {color}"), got, want);
+        }
+    }
+
+    #[test]
+    fn a_full_range_video_keeps_its_blacks_and_whites() {
+        for (color, want) in [("0x404040", [0x40; 3]), ("0xE0E0E0", [0xE0; 3])] {
+            let Some(got) = decoded_color(&format!("pc_{color}.mkv"), color, "bt470bg", "pc")
+            else {
+                return;
+            };
+            assert_close(&format!("full range {color}"), got, want);
+        }
+    }
+
+    #[test]
+    fn an_anamorphic_video_opens_at_its_display_shape() {
+        let Some(path) = clip(
+            "anamorphic.mkv",
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=720x480:rate=10:duration=1",
+                "-vf",
+                "setsar=32/27",
+                "-c:v",
+                "ffv1",
+            ],
+        ) else {
+            return;
+        };
+        let info = probe_video(&path).expect("probe");
+        assert_eq!((info.width, info.height), (853, 480));
+        let v = VideoState::new(info).expect("open");
+        assert_eq!(v.current_pixels().len(), 853 * 480 * 4);
+    }
+
+    #[test]
+    fn decoded_frames_held_at_once_stay_near_the_budget() {
+        let held = |w, h| {
+            let frames = frame_buffer_len(w, h) + pending_len(w, h) + history_len(w, h);
+            (frames, frames * (w * h * 4) as usize)
+        };
+        assert_eq!(held(1920, 1080).0, 48 + 24 + 16, "HD keeps its full queues");
+        for (w, h) in [(3840, 2160), (7680, 4320)] {
+            let (_, bytes) = held(w, h);
+            assert!(
+                bytes <= 1800 * MIB,
+                "{w}x{h} video holds {} MiB of decoded frames",
+                bytes / MIB
+            );
+        }
     }
 
     #[test]

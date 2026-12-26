@@ -18,11 +18,12 @@ use std::time::Duration;
 
 use ffmpeg::format::{self, Pixel};
 use ffmpeg::software::scaling::{Context as Scaler, Flags};
-use ffmpeg::{Dictionary, Packet, Rational, Rescale, codec, encoder, frame, media, picture};
+use ffmpeg::{Dictionary, Packet, Rational, Rescale, codec, color, encoder, frame, media, picture};
 use ffmpeg_next as ffmpeg;
 
 use crate::modifiers::drawing_raster::{self, DrawingRaster};
 use crate::modifiers::text_raster::{self, TextRaster};
+use crate::wgpu::media::video::{FrameScaler, display_size};
 
 use super::raster::render_into;
 use super::{ExportData, Geom, VideoExportInfo, ctx_with, geom_of, layer_views, process_frame};
@@ -122,6 +123,12 @@ fn open_output(
     enc.set_width(enc_w);
     enc.set_height(enc_h);
     enc.set_format(Pixel::YUV420P);
+    // Frames are converted with the BT.709 matrix at limited range; say so,
+    // or players guess BT.601 for small sizes.
+    enc.set_colorspace(color::Space::BT709);
+    enc.set_color_range(color::Range::MPEG);
+    enc.set_color_primaries(color::Primaries::BT709);
+    enc.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
     enc.set_time_base(in_tb);
     if frame_rate.numerator() > 0 && frame_rate.denominator() > 0 {
         enc.set_frame_rate(Some(frame_rate));
@@ -236,18 +243,17 @@ pub(super) fn encode_video(
         .best(media::Type::Audio)
         .map(|s| (s.index(), s.time_base(), s.parameters()));
 
-    let mut decoder_ctx = codec::context::Context::from_parameters(
-        ictx.stream(video_index)
-            .ok_or_else(|| "No video stream.".to_string())?
-            .parameters(),
-    )
-    .map_err(err)?;
+    let ist = ictx
+        .stream(video_index)
+        .ok_or_else(|| "No video stream.".to_string())?;
+    let mut decoder_ctx =
+        codec::context::Context::from_parameters(ist.parameters()).map_err(err)?;
     decoder_ctx.set_threading(codec::threading::Config::kind(
         codec::threading::Type::Frame,
     ));
     let mut decoder = decoder_ctx.decoder().video().map_err(err)?;
 
-    if decoder.width() != data.width || decoder.height() != data.height {
+    if display_size(&ist, &decoder) != (data.width, data.height) {
         return Err("Video dimensions changed on disk since it was opened.".to_string());
     }
 
@@ -264,16 +270,7 @@ pub(super) fn encode_video(
         Err(e) => return Err(e),
     };
 
-    let mut to_rgba = Scaler::get(
-        decoder.format(),
-        decoder.width(),
-        decoder.height(),
-        Pixel::RGBA,
-        decoder.width(),
-        decoder.height(),
-        Flags::BILINEAR,
-    )
-    .map_err(err)?;
+    let mut to_rgba = FrameScaler::new(data.width, data.height);
     let mut to_yuv = Scaler::get(
         Pixel::RGBA,
         out_w,
@@ -284,6 +281,12 @@ pub(super) fn encode_video(
         Flags::BILINEAR,
     )
     .map_err(err)?;
+    // SAFETY: the context is live; sws_getCoefficients returns static tables.
+    unsafe {
+        use ffmpeg::ffi;
+        let bt709 = ffi::sws_getCoefficients(ffi::SWS_CS_ITU709);
+        ffi::sws_setColorspaceDetails(to_yuv.as_mut_ptr(), bt709, 1, bt709, 0, 0, 1 << 16, 1 << 16);
+    }
 
     let mut decoded = frame::Video::empty();
     let mut rgba = frame::Video::empty();
@@ -498,6 +501,117 @@ mod tests {
         let t = std::time::Instant::now();
         do_export(data, &dir.join("out.mp4"), |_| {}).expect("export");
         eprintln!("1080p30 5s export took {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn video_export_keeps_bt709_colors_and_tags_them() {
+        let Some(ffmpeg_exe) = ffmpeg_exe() else {
+            eprintln!("vendored ffmpeg.exe not found, skipping");
+            return;
+        };
+        let dir = std::env::temp_dir().join("bloom_video_export_color_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("input.mkv");
+        let output = dir.join("output.mp4");
+        let status = Command::new(&ffmpeg_exe)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=0xC02020:size=64x64:duration=1:rate=10",
+                "-vf",
+                "scale=out_color_matrix=bt709:out_range=tv,format=yuv444p",
+                "-colorspace",
+                "bt709",
+                "-color_range",
+                "tv",
+                "-c:v",
+                "ffv1",
+            ])
+            .arg(&input)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let info = probe_video(&input).expect("probe");
+        let data = ExportData {
+            source: ExportSource::Video(VideoExportInfo {
+                path: input.clone(),
+                frame_count: info.frame_count,
+                duration: info.duration,
+            }),
+            width: info.width,
+            height: info.height,
+            modifiers: vec![],
+            rotation: 0,
+            mirrored: false,
+            trim: None,
+        };
+        do_export(data, &output, |_| {}).expect("export");
+
+        let out = probe_video(&output).expect("probe output");
+        assert_eq!(out.meta.color_space.as_deref(), Some("bt709"));
+        let v = crate::wgpu::media::video::VideoState::new(out).expect("open output");
+        let px = v.current_pixels();
+        let o = (32 * 64 + 32) * 4;
+        let got = [px[o], px[o + 1], px[o + 2]];
+        let worst = (0..3)
+            .map(|i| got[i].abs_diff([0xC0u8, 0x20, 0x20][i]))
+            .max()
+            .unwrap();
+        assert!(worst <= 4, "exported {got:?}, expected [192, 32, 32]");
+    }
+
+    #[test]
+    fn video_export_of_anamorphic_video_keeps_its_display_shape() {
+        let Some(ffmpeg_exe) = ffmpeg_exe() else {
+            eprintln!("vendored ffmpeg.exe not found, skipping");
+            return;
+        };
+        let dir = std::env::temp_dir().join("bloom_video_export_sar_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("input.mkv");
+        let output = dir.join("output.mp4");
+        let status = Command::new(&ffmpeg_exe)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=720x480:rate=10:duration=1",
+                "-vf",
+                "setsar=32/27",
+                "-c:v",
+                "ffv1",
+            ])
+            .arg(&input)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let info = probe_video(&input).expect("probe");
+        let data = ExportData {
+            source: ExportSource::Video(VideoExportInfo {
+                path: input.clone(),
+                frame_count: info.frame_count,
+                duration: info.duration,
+            }),
+            width: info.width,
+            height: info.height,
+            modifiers: vec![],
+            rotation: 0,
+            mirrored: false,
+            trim: None,
+        };
+        do_export(data, &output, |_| {}).expect("export");
+        let out = probe_video(&output).expect("probe output");
+        assert_eq!((out.width, out.height), (852, 480));
     }
 
     #[test]
