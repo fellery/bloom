@@ -370,7 +370,9 @@ fn apply_stage_banded(
             ModifierKind::Crop(c) => {
                 let (x, y, _, _) = c.rect_in(spec.input);
                 let skip = (y as u32).saturating_sub(y_off) as usize;
-                let rows = hu.saturating_sub(skip).min(spec.output.h as usize);
+                let bottom = y as u32 + spec.output.h;
+                let left = bottom.saturating_sub(y_off.max(y as u32)) as usize;
+                let rows = hu.saturating_sub(skip).min(left);
                 cur = copy_rect(&cur, wu, x as usize, skip, spec.output.w as usize, rows);
             }
             other => debug_assert!(
@@ -1474,6 +1476,29 @@ mod band_tests {
             })),
         ];
         assert_bands_match_full("crop+blur+crop", &chain, 40, 70, 7);
+    }
+
+    #[test]
+    fn bands_match_full_with_a_kernel_on_both_sides_of_a_crop() {
+        use crate::modifiers::kinds::{Crop, Resize, ResizeFilter, ResizeMode};
+        let crop = || {
+            m(ModifierKind::Crop(Crop {
+                x: 2.0,
+                y: 6.0,
+                width: 30.0,
+                height: 40.0,
+            }))
+        };
+        let blur = || m(ModifierKind::GaussianBlur(GaussianBlur { radius: 3.0 }));
+        assert_bands_match_full("blur+crop+blur", &[blur(), crop(), blur()], 40, 70, 7);
+        let resize = m(ModifierKind::Resize(Resize {
+            mode: ResizeMode::Percent,
+            width: 200.0,
+            height: 200.0,
+            filter: ResizeFilter::Bilinear,
+            lock_aspect: true,
+        }));
+        assert_bands_match_full("resize+crop+blur", &[resize, crop(), blur()], 40, 70, 7);
     }
 
     #[test]
