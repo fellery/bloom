@@ -273,6 +273,7 @@ pub struct ViewPipeline {
     source: Option<TiledSource>,
     modifier_pipeline: Option<ModifierPipeline>,
     pending_source_dirty: bool,
+    failed_upload: Option<ImageId>,
     scale_factor: f32,
     last_checker_uniforms: Option<CheckerboardUniforms>,
     pub mipmap_zoom_out: bool,
@@ -327,20 +328,33 @@ impl ViewPipeline {
             timeout: None,
         });
 
-        self.source = Some(TiledSource::new(
-            device,
-            queue,
-            image,
-            &self.display,
-            &self.trilinear_sampler,
-            &self.nearest_sampler,
-            &self.linear_sampler,
-            self.mipmap_zoom_out,
-            &self.blit_pipeline,
-            &self.blit_bgl,
-            None,
-        )?);
-        Ok(())
+        let built = gpu::gpu_scoped(device, || {
+            TiledSource::new(
+                device,
+                queue,
+                image,
+                &self.display,
+                &self.trilinear_sampler,
+                &self.nearest_sampler,
+                &self.linear_sampler,
+                self.mipmap_zoom_out,
+                &self.blit_pipeline,
+                &self.blit_bgl,
+                None,
+            )
+        });
+        match built {
+            Ok(source) => {
+                self.source = Some(source?);
+                self.failed_upload = None;
+                Ok(())
+            }
+            Err(e) => {
+                // Retrying each frame would repeat the failing allocation.
+                self.failed_upload = Some(image.id);
+                Err(ViewError::Gpu(e))
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -639,6 +653,9 @@ impl ViewPipeline {
     }
 
     pub fn needs_upload(&self, image_id: ImageId) -> bool {
+        if self.failed_upload == Some(image_id) {
+            return false;
+        }
         match &self.source {
             Some(s) => s.image_id != image_id,
             None => true,
@@ -651,6 +668,7 @@ impl Pipeline for ViewPipeline {
     where
         Self: Sized,
     {
+        gpu::log_uncaptured_errors(device);
         let display = DisplayPass::new(device, format);
 
         let trilinear_sampler = device.create_sampler(&SamplerDescriptor {
@@ -734,6 +752,7 @@ impl Pipeline for ViewPipeline {
             source: None,
             modifier_pipeline: None,
             pending_source_dirty: false,
+            failed_upload: None,
             scale_factor: 1.0,
             last_checker_uniforms: None,
             last_view: None,

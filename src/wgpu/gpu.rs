@@ -23,6 +23,33 @@ use iced::wgpu::{
     VertexState,
 };
 
+/// Runs `f` inside out-of-memory and validation error scopes, so a failed
+/// allocation comes back as an error rather than reaching the uncaptured-error
+/// handler, which panics by default.
+pub fn gpu_scoped<T>(device: &Device, f: impl FnOnce() -> T) -> Result<T, String> {
+    use iced::wgpu::ErrorFilter;
+    device.push_error_scope(ErrorFilter::Validation);
+    device.push_error_scope(ErrorFilter::OutOfMemory);
+    let value = f();
+    let oom = futures::executor::block_on(device.pop_error_scope());
+    let invalid = futures::executor::block_on(device.pop_error_scope());
+    match oom.or(invalid) {
+        Some(e) => Err(e.to_string()),
+        None => Ok(value),
+    }
+}
+
+/// Logs GPU errors nothing scoped instead of aborting a release build. Debug
+/// builds keep wgpu's panic so a misuse is found where it happens.
+pub fn log_uncaptured_errors(device: &Device) {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    device.on_uncaptured_error(std::sync::Arc::new(|e: iced::wgpu::Error| {
+        eprintln!("uncaptured GPU error: {e}");
+    }));
+}
+
 pub fn fullscreen_pipeline(
     device: &Device,
     shader_src: &str,
@@ -421,4 +448,40 @@ pub fn texture_2d_mipmapped(
         usage,
         view_formats: &[],
     })
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::gpu_scoped;
+    use crate::wgpu::test_device::try_device;
+
+    #[test]
+    fn a_failed_allocation_in_a_scope_is_an_error_not_a_panic() {
+        let Some((device, _queue)) = try_device() else {
+            return;
+        };
+        let side = device.limits().max_texture_dimension_2d + 1;
+        let result = gpu_scoped(&device, || {
+            device.create_texture(&iced::wgpu::TextureDescriptor {
+                label: Some("too-large"),
+                size: iced::wgpu::Extent3d {
+                    width: side,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: iced::wgpu::TextureDimension::D2,
+                format: iced::wgpu::TextureFormat::Rgba8Unorm,
+                usage: iced::wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        });
+        assert!(
+            result.is_err(),
+            "a texture past the device limit was accepted"
+        );
+        let ok = gpu_scoped(&device, || 1);
+        assert_eq!(ok, Ok(1), "a scope with nothing wrong reported an error");
+    }
 }
