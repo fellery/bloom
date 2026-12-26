@@ -96,6 +96,28 @@ pub(super) fn sort_buffer_limit(device: &Device) -> u64 {
         .min(limits.max_storage_buffer_binding_size as u64)
 }
 
+/// The size of one unit of processing work, and how many units a frame has,
+/// for the memory fit. A tile with a visible region only renders that region
+/// plus the margin around it, so budgeting it as the whole tile pushed a 100%
+/// view to half resolution wherever three or four 8192px tiles met on screen.
+/// A tile without a region renders whole, so it is counted whole.
+pub(super) fn process_unit(tiles: impl IntoIterator<Item = TileGeom>) -> (u32, u32, u64) {
+    let (mut w, mut h, mut n) = (1u32, 1u32, 0u64);
+    for t in tiles {
+        let (tw, th) = match t.proc_rect_px {
+            Some(r) => (
+                ((r[2] - r[0] + 2.0 * ROI_MARGIN_PX).ceil().max(1.0) as u32).min(t.width),
+                ((r[3] - r[1] + 2.0 * ROI_MARGIN_PX).ceil().max(1.0) as u32).min(t.height),
+            ),
+            None => (t.width, t.height),
+        };
+        w = w.max(tw);
+        h = h.max(th);
+        n += 1;
+    }
+    (w, h, n)
+}
+
 pub(super) fn fit_process_scale(
     unit_w: u32,
     unit_h: u32,
@@ -984,6 +1006,56 @@ mod chain_to_doc_tests {
                  cover the document exactly (offset {offset:?}, kept {kept:?})"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod process_unit_tests {
+    use super::*;
+
+    fn tile(x: u32, y: u32, w: u32, h: u32, roi: Option<[f32; 4]>) -> TileGeom {
+        TileGeom {
+            x,
+            y,
+            width: w,
+            height: h,
+            proc_rect_px: roi,
+        }
+    }
+
+    #[test]
+    fn four_tiles_meeting_at_100_percent_still_fit_at_full_quality() {
+        let tiles = [
+            tile(0, 0, 8192, 8192, Some([7700.0, 7900.0, 8192.0, 8192.0])),
+            tile(8192, 0, 3808, 8192, Some([8192.0, 7900.0, 8700.0, 8192.0])),
+            tile(0, 8192, 8192, 808, Some([7700.0, 8192.0, 8192.0, 8500.0])),
+            tile(
+                8192,
+                8192,
+                3808,
+                808,
+                Some([8192.0, 8192.0, 8700.0, 8500.0]),
+            ),
+        ];
+        let (w, h, n) = process_unit(tiles);
+        assert_eq!(n, 4);
+        assert!(
+            w <= 1100 && h <= 900,
+            "a unit of {w}x{h} is the tile, not its region"
+        );
+        assert_eq!(
+            fit_process_scale(w, h, n, 1, PROCESS_VRAM_BUDGET_MIN, 1.0),
+            1.0,
+            "a 100% view of a few hundred pixels per tile was pushed below full quality"
+        );
+    }
+
+    #[test]
+    fn a_tile_without_a_region_counts_whole() {
+        let (w, h, n) = process_unit([tile(0, 0, 4000, 3000, None)]);
+        assert_eq!((w, h, n), (4000, 3000, 1));
+        let (w, h, _) = process_unit([tile(0, 0, 300, 200, Some([0.0, 0.0, 300.0, 200.0]))]);
+        assert_eq!((w, h), (300, 200), "the margin cannot exceed the tile");
     }
 }
 

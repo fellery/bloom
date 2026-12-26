@@ -573,15 +573,13 @@ impl ModifierPipeline {
             return;
         }
 
-        let mut n_proc = 0u64;
-        let (mut tw, mut th) = (1u32, 1u32);
-        for t in &source.tiles {
-            if !tile_ndc_culled(t.last_ndc_rect) {
-                n_proc += 1;
-                tw = tw.max(t.width);
-                th = th.max(t.height);
-            }
-        }
+        let (mut tw, mut th, n_proc) = process_unit(
+            source
+                .tiles
+                .iter()
+                .filter(|t| !tile_ndc_culled(t.last_ndc_rect))
+                .map(|t| t.geom()),
+        );
         let src_spec = ImageSpec::new(source.full_width, source.full_height);
         let stage_specs = infer_specs(src_spec, &plan_vec);
         let widest = stage_specs
