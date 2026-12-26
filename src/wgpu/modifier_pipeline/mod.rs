@@ -413,6 +413,71 @@ impl ModifierPipeline {
         }
     }
 
+    /// Builds the text layers the stack needs and reports whether any changed.
+    ///
+    /// A layer is kept while its text is unchanged and the glyph atlas still
+    /// holds what it was built from. Text with nothing to draw keeps no layer,
+    /// and that too counts as unchanged, or it would be shaped again and every
+    /// tile re-rendered on each frame.
+    pub(super) fn sync_text_layers(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        modifiers: &[Modifier],
+    ) -> bool {
+        if self.text_layers.len() != modifiers.len() {
+            self.text_layers.clear();
+            self.text_layers.resize_with(modifiers.len(), || None);
+            self.text_sigs.clear();
+            self.text_sigs.resize(modifiers.len(), None);
+        }
+
+        let mut changed = false;
+        // A second pass rebuilds layers whose glyphs a later layer evicted.
+        for _ in 0..2 {
+            for (i, m) in modifiers.iter().enumerate() {
+                let sig = if m.has_visible_effect()
+                    && let ModifierKind::Text(t) = &m.kind
+                {
+                    Some(t.raster_hash())
+                } else {
+                    None
+                };
+
+                let generation = self.text.atlas_generation();
+                let unchanged = self.text_sigs[i] == sig
+                    && self.text_layers[i]
+                        .as_ref()
+                        .is_none_or(|l| l.generation() == generation);
+                if unchanged {
+                    if let (Some(layer), ModifierKind::Text(t)) =
+                        (&mut self.text_layers[i], &m.kind)
+                    {
+                        layer.refresh_transform(t);
+                    }
+                    continue;
+                }
+
+                self.text_layers[i] = match (sig, &m.kind) {
+                    (Some(_), ModifierKind::Text(t)) => self.text.build_layer(device, queue, t),
+                    _ => None,
+                };
+                self.text_sigs[i] = sig;
+                changed = true;
+            }
+            let generation = self.text.atlas_generation();
+            if self
+                .text_layers
+                .iter()
+                .flatten()
+                .all(|l| l.generation() == generation)
+            {
+                break;
+            }
+        }
+        changed
+    }
+
     pub fn prepare(
         &mut self,
         device: &Device,
@@ -441,39 +506,7 @@ impl ModifierPipeline {
         let quality_scale = quality_scale_for(physical_scale);
         let downscale = quality_scale < 1.0;
 
-        if self.text_layers.len() != modifiers.len() {
-            self.text_layers.clear();
-            self.text_layers.resize_with(modifiers.len(), || None);
-            self.text_sigs.clear();
-            self.text_sigs.resize(modifiers.len(), None);
-        }
-
-        let mut raster_changed = false;
-        for (i, m) in modifiers.iter().enumerate() {
-            let sig = if m.has_visible_effect()
-                && let ModifierKind::Text(t) = &m.kind
-            {
-                Some(t.raster_hash())
-            } else {
-                None
-            };
-
-            let unchanged =
-                self.text_sigs[i] == sig && self.text_layers[i].is_some() == sig.is_some();
-            if unchanged {
-                if let (Some(layer), ModifierKind::Text(t)) = (&mut self.text_layers[i], &m.kind) {
-                    layer.refresh_transform(t);
-                }
-                continue;
-            }
-
-            self.text_layers[i] = match (sig, &m.kind) {
-                (Some(_), ModifierKind::Text(t)) => self.text.build_layer(device, queue, t),
-                _ => None,
-            };
-            self.text_sigs[i] = sig;
-            raster_changed = true;
-        }
+        let mut raster_changed = self.sync_text_layers(device, queue, modifiers);
 
         if self.drawing_layers.len() != modifiers.len() {
             self.drawing_layers.clear();

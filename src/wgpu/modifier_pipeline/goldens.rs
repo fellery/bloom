@@ -2132,3 +2132,66 @@ fn text_over_transparent_pixels_keeps_its_own_color() {
          worst channel diff {worst}"
     );
 }
+
+#[test]
+fn golden_more_pointwise_modifiers_in_a_row_than_one_pass_holds() {
+    use crate::modifiers::kinds::Invert;
+    let chain: Vec<Modifier> = (0..33)
+        .map(|_| Modifier::new(ModifierKind::Invert(Invert { amount: 1.0 })))
+        .collect();
+    run_golden("pointwise/33-in-a-row", &chain, None, 1);
+}
+
+fn text_modifier(content: &str) -> Modifier {
+    use crate::modifiers::kinds::Text;
+    Modifier::new(ModifierKind::Text(Text {
+        content: content.into(),
+        size: 20.0,
+        ..Default::default()
+    }))
+}
+
+#[test]
+fn text_with_nothing_to_draw_is_not_rebuilt_every_frame() {
+    let _serialize = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((device, queue)) = try_device() else {
+        return;
+    };
+    let mut mp = ModifierPipeline::new(&device, GOLDEN_W, GOLDEN_H);
+    let chain = vec![text_modifier("   ")];
+    mp.sync_text_layers(&device, &queue, &chain);
+    assert!(
+        !mp.sync_text_layers(&device, &queue, &chain),
+        "whitespace text was rebuilt, which re-renders every tile each frame"
+    );
+}
+
+#[test]
+fn a_full_glyph_atlas_grows_instead_of_dropping_glyphs() {
+    let _serialize = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((device, queue)) = try_device() else {
+        return;
+    };
+    let mut mp = ModifierPipeline::new(&device, GOLDEN_W, GOLDEN_H);
+    mp.text.shrink_atlas_for_test(&device, 128);
+    let chain = vec![text_modifier("AB"), text_modifier("CDE")];
+    mp.sync_text_layers(&device, &queue, &chain);
+    let counts: Vec<u32> = mp
+        .text_layers
+        .iter()
+        .map(|l| l.as_ref().map_or(0, |l| l.glyph_count()))
+        .collect();
+    assert_eq!(counts, [2, 3], "glyphs were dropped when the atlas filled");
+    let generation = mp.text.atlas_generation();
+    assert!(
+        mp.text_layers
+            .iter()
+            .flatten()
+            .all(|l| l.generation() == generation),
+        "a layer still points into the atlas it was built from"
+    );
+    assert!(
+        !mp.sync_text_layers(&device, &queue, &chain),
+        "the layers should settle once the atlas has room"
+    );
+}

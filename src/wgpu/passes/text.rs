@@ -64,6 +64,7 @@ struct TextUniforms {
 }
 
 pub struct TextLayer {
+    generation: u64,
     instances: Buffer,
     instance_count: u32,
     block_min: [f32; 2],
@@ -77,6 +78,16 @@ pub struct TextLayer {
 }
 
 impl TextLayer {
+    #[cfg(test)]
+    pub(crate) fn glyph_count(&self) -> u32 {
+        self.instance_count
+    }
+
+    /// The atlas generation this layer's glyph coordinates belong to.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn refresh_transform(&mut self, text: &Text) {
         self.x = text.x;
         self.y = text.y;
@@ -93,6 +104,9 @@ struct Atlas {
     cols: u32,
     next: u32,
     residency: HashMap<text_render::SdfKey, [f32; 4]>,
+    /// Bumped each time the atlas is emptied; layers built before it point at
+    /// slots that now hold other glyphs.
+    generation: u64,
 }
 
 impl Atlas {
@@ -113,11 +127,18 @@ impl Atlas {
             cols: side / SDF_TILE,
             next: 0,
             residency: HashMap::new(),
+            generation: 0,
         }
     }
 
     fn capacity(&self) -> u32 {
         self.cols * self.cols
+    }
+
+    fn clear(&mut self) {
+        self.next = 0;
+        self.residency.clear();
+        self.generation += 1;
     }
 
     fn ensure(
@@ -331,6 +352,27 @@ impl TextPass {
         }
         let (block_w, block_h) = shaped.bbox();
 
+        // When this text's new glyphs do not fit, start a fresh atlas, twice
+        // as large while the device allows, rather than drop them. Layers built
+        // earlier see the new generation and rebuild.
+        let missing: std::collections::HashSet<_> = shaped
+            .glyphs
+            .iter()
+            .map(|g| g.key)
+            .filter(|k| !self.atlas.residency.contains_key(k))
+            .collect();
+        if self.atlas.next as usize + missing.len() > self.atlas.capacity() as usize {
+            let max_side = device.limits().max_texture_dimension_2d.min(8192);
+            let side = (self.atlas.side * 2).min(max_side);
+            if side > self.atlas.side {
+                let generation = self.atlas.generation + 1;
+                self.atlas = Atlas::new(device, side);
+                self.atlas.generation = generation;
+            } else {
+                self.atlas.clear();
+            }
+        }
+
         let mut instances: Vec<GlyphInstance> = Vec::with_capacity(shaped.glyphs.len());
         for g in &shaped.glyphs {
             let Some(uv) = self.atlas.ensure(queue, g.key, &g.sdf) else {
@@ -354,6 +396,7 @@ impl TextPass {
         queue.write_buffer(&instances_buf, 0, bytemuck::cast_slice(&instances));
 
         Some(TextLayer {
+            generation: self.atlas.generation,
             instances: instances_buf,
             instance_count: instances.len() as u32,
             block_min: [shaped.min_x, shaped.min_y],
@@ -478,5 +521,14 @@ impl TextPass {
 
     pub fn uniform_buffer(&self, device: &Device) -> Buffer {
         gpu::uniform_buffer::<TextUniforms>(device, Some("text-sdf-uniform"))
+    }
+
+    pub fn atlas_generation(&self) -> u64 {
+        self.atlas.generation
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shrink_atlas_for_test(&mut self, device: &Device, side: u32) {
+        self.atlas = Atlas::new(device, side);
     }
 }
