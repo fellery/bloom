@@ -36,7 +36,18 @@ pub struct DrawingLayer {
 
 impl DrawingLayer {
     pub fn new(device: &Device, full_w: u32, full_h: u32) -> Self {
-        let cache = DrawingLayerCache::new(full_w, full_h);
+        Self::within(
+            device,
+            full_w,
+            full_h,
+            device.limits().max_texture_dimension_2d,
+        )
+    }
+
+    /// A layer whose texture fits `max_side`; past it the layer is scaled down
+    /// the way it already is past MAX_LAYER_SIDE.
+    fn within(device: &Device, full_w: u32, full_h: u32, max_side: u32) -> Self {
+        let cache = DrawingLayerCache::within(full_w, full_h, max_side);
         let texture = gpu::texture_2d(
             device,
             cache.w,
@@ -529,5 +540,37 @@ mod tests {
             }
         }
         assert!(edges > 0, "the stroke should have soft edges at half size");
+    }
+
+    #[test]
+    fn a_layer_fits_a_device_with_a_small_texture_limit() {
+        let _serialize = crate::wgpu::test_device::GPU_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let Some((device, queue)) = try_device() else {
+            return;
+        };
+        let mut layer = DrawingLayer::within(&device, 400, 200, 64);
+        let size = layer.texture.size();
+        assert_eq!((size.width, size.height), (64, 32));
+        let drawing = crate::modifiers::kinds::Drawing {
+            strokes: vec![Stroke {
+                cap: Default::default(),
+                radius: 0.0,
+                shape: Default::default(),
+                fill: false,
+                erase: false,
+                points: vec![[0.1, 0.5], [0.9, 0.5]],
+                size: 10.0,
+                hardness: 1.0,
+                opacity: 1.0,
+                color: [1.0, 1.0, 1.0],
+            }],
+        };
+        let dirty = layer.sync(&queue, &drawing, 400, 200).expect("stroke");
+        assert!(
+            dirty[2] > 300.0,
+            "the dirty rect is in image pixels: {dirty:?}"
+        );
     }
 }

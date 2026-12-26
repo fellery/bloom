@@ -35,9 +35,10 @@ use crate::modifiers::kinds::{Cap, Drawing, Shape, Stroke};
 
 pub const MAX_LAYER_SIDE: u32 = 8192;
 
-pub fn layer_dims(full_w: u32, full_h: u32) -> (u32, u32) {
+/// The layer's size when its longest edge may be at most `max_side`.
+pub fn layer_dims_within(full_w: u32, full_h: u32, max_side: u32) -> (u32, u32) {
     let side = full_w.max(full_h).max(1) as f32;
-    let scale = (MAX_LAYER_SIDE as f32 / side).min(1.0);
+    let scale = (max_side.max(1) as f32 / side).min(1.0);
     (
         ((full_w as f32 * scale).round() as u32).max(1),
         ((full_h as f32 * scale).round() as u32).max(1),
@@ -159,7 +160,13 @@ pub struct DrawingLayerCache {
 
 impl DrawingLayerCache {
     pub fn new(full_w: u32, full_h: u32) -> Self {
-        let (w, h) = layer_dims(full_w, full_h);
+        Self::within(full_w, full_h, MAX_LAYER_SIDE)
+    }
+
+    /// A layer no longer than `max_side` on either edge; the GPU passes its
+    /// device's texture limit, which can be below MAX_LAYER_SIDE.
+    pub fn within(full_w: u32, full_h: u32, max_side: u32) -> Self {
+        let (w, h) = layer_dims_within(full_w, full_h, max_side.min(MAX_LAYER_SIDE));
         let n = w as usize * h as usize;
         Self {
             w,
