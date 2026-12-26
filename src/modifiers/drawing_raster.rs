@@ -619,10 +619,25 @@ impl LayerView<'_> {
                 *v = at(x0, y0, k);
             }
         } else {
-            for (k, v) in c.iter_mut().enumerate() {
-                let top = at(x0, y0, k) * (1.0 - tx) + at(x1, y0, k) * tx;
-                let bot = at(x0, y1, k) * (1.0 - tx) + at(x1, y1, k) * tx;
-                *v = top * (1.0 - ty) + bot * ty;
+            // Filter premultiplied, or empty texels' black bleeds into strokes.
+            let taps = [
+                (x0, y0, (1.0 - tx) * (1.0 - ty)),
+                (x1, y0, tx * (1.0 - ty)),
+                (x0, y1, (1.0 - tx) * ty),
+                (x1, y1, tx * ty),
+            ];
+            for (x, y, wt) in taps {
+                let a = at(x, y, 3) * wt;
+                for (k, v) in c.iter_mut().enumerate().take(3) {
+                    *v += at(x, y, k) * a;
+                }
+                c[3] += a;
+            }
+            let a = c[3];
+            if a > 0.0 {
+                for v in c.iter_mut().take(3) {
+                    *v /= a;
+                }
             }
         }
         if c[3] <= 0.0 { None } else { Some(c) }
@@ -719,6 +734,21 @@ mod tests {
             opacity,
             color,
         }
+    }
+
+    #[test]
+    fn sampling_between_a_stroke_and_empty_texels_keeps_the_stroke_color() {
+        let data = [255u8, 255, 255, 255, 0, 0, 0, 0];
+        let view = LayerView {
+            data: &data,
+            w: 2,
+            h: 1,
+            sx: 1.0,
+            sy: 1.0,
+        };
+        let c = view.sample(1.0, 0.5).expect("half covered");
+        assert!((c[3] - 0.5).abs() < 1e-6, "alpha {c:?}");
+        assert!(c[0] > 0.999, "empty texels darkened the stroke: {c:?}");
     }
 
     #[test]

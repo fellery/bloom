@@ -414,4 +414,120 @@ mod tests {
         }
         assert!(max_diff <= 2, "GPU vs CPU drawing diff {max_diff} > 2");
     }
+
+    #[test]
+    fn a_reduced_preview_of_a_stroke_on_transparency_has_no_dark_fringe() {
+        let _serialize = crate::wgpu::test_device::GPU_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let Some((device, queue)) = try_device() else {
+            return;
+        };
+        let (w, h) = (96u32, 64u32);
+        let (ow, oh) = (w / 2, h / 2);
+        let drawing = crate::modifiers::kinds::Drawing {
+            strokes: vec![Stroke {
+                cap: Default::default(),
+                radius: 0.0,
+                shape: Default::default(),
+                fill: false,
+                erase: false,
+                points: vec![[0.1, 0.3], [0.9, 0.7]],
+                size: 3.0,
+                hardness: 1.0,
+                opacity: 1.0,
+                color: [1.0, 1.0, 1.0],
+            }],
+        };
+
+        let input = gpu::texture_2d(
+            &device,
+            w,
+            h,
+            TextureFormat::Rgba8Unorm,
+            TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            Some("drawing-test-input"),
+        );
+        queue.write_texture(
+            input.as_image_copy(),
+            &vec![0u8; (w * h * 4) as usize],
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            iced::wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        let input_view = input.create_view(&Default::default());
+        let output = gpu::texture_2d(
+            &device,
+            ow,
+            oh,
+            TextureFormat::Rgba8Unorm,
+            TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            Some("drawing-test-output"),
+        );
+        let output_view = output.create_view(&Default::default());
+
+        let mut layer = DrawingLayer::new(&device, w, h);
+        assert!(layer.sync(&queue, &drawing, w, h).is_some());
+        let pass = DrawingPass::new(&device, TextureFormat::Rgba8Unorm);
+        let uniform = pass.uniform_buffer(&device);
+        let full = UvRect {
+            origin: [0.0, 0.0],
+            size: [1.0, 1.0],
+        };
+        let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor { label: None });
+        pass.record(
+            &device,
+            &queue,
+            &mut encoder,
+            &uniform,
+            &layer,
+            full,
+            full,
+            &input_view,
+            &output_view,
+        );
+        let row_bytes = (ow * 4).div_ceil(256) * 256;
+        let read = gpu::readback_buffer(&device, (row_bytes * oh) as u64, None);
+        encoder.copy_texture_to_buffer(
+            output.as_image_copy(),
+            iced::wgpu::TexelCopyBufferInfo {
+                buffer: &read,
+                layout: TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row_bytes),
+                    rows_per_image: Some(oh),
+                },
+            },
+            iced::wgpu::Extent3d {
+                width: ow,
+                height: oh,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([encoder.finish()]);
+        let raw = gpu::read_buffer_blocking(&device, &read);
+
+        let mut edges = 0;
+        for y in 0..oh {
+            for x in 0..ow {
+                let o = (y * row_bytes + x * 4) as usize;
+                let px = &raw[o..o + 4];
+                if px[3] == 0 {
+                    continue;
+                }
+                if px[3] < 250 {
+                    edges += 1;
+                }
+                assert!(px[0] >= 250, "stroke edge darkened by empty texels: {px:?}");
+            }
+        }
+        assert!(edges > 0, "the stroke should have soft edges at half size");
+    }
 }
