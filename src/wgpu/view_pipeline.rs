@@ -229,10 +229,21 @@ pub(crate) fn visible_region(p: &TilePlacement) -> Option<[f32; 4]> {
     let r = left + (right - left) * (hi.x + 1.0) * 0.5;
     let t = top + (bottom - top) * (1.0 - hi.y) * 0.5;
     let b = top + (bottom - top) * (1.0 - lo.y) * 0.5;
-    if r - l < 1.0 || b - t < 1.0 {
-        return None;
-    }
+    let (l, r) = at_least_one_pixel(l, r, left, right);
+    let (t, b) = at_least_one_pixel(t, b, top, bottom);
     Some([l, t, r, b])
+}
+
+/// Widens a span thinner than one pixel to one pixel inside `[lo, hi]`.
+///
+/// A strip of tile that shows less than a whole source pixel is still on
+/// screen; dropping its region would make the tile process all of itself.
+fn at_least_one_pixel(a: f32, b: f32, lo: f32, hi: f32) -> (f32, f32) {
+    if b - a >= 1.0 {
+        return (a, b);
+    }
+    let start = ((a + b) * 0.5 - 0.5).clamp(lo, (hi - 1.0).max(lo));
+    (start, (start + 1.0).min(hi))
 }
 
 fn ndc_rect_of_transform(transform: &Mat4) -> (Vec2, Vec2) {
@@ -860,6 +871,38 @@ mod display_harness {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_sliver_of_tile_on_screen_still_gets_a_small_region() {
+        let scale = 64.0;
+        let viewport = geometry([0.0, 0.0, SRC, SRC], scale, Vec2::ZERO).viewport;
+        let right_edge = TILE + 0.3;
+        let pan = 1.0 / scale - 2.0 * (right_edge - SRC * 0.5) / viewport.x;
+        let g = geometry([0.0, 0.0, SRC, SRC], scale, vec2(pan, 0.0));
+        let mut slivers = 0;
+        for t in tiles(SRC, TILE) {
+            let Some(p) = place_tile(t, g) else { continue };
+            let q = quad_ndc(&p);
+            if !(q[0] < 1.0 && q[2] > -1.0 && q[1] < 1.0 && q[3] > -1.0) {
+                continue;
+            }
+            let r = visible_region(&p).unwrap_or_else(|| {
+                panic!("tile {t:?} is on screen but has no region, so all of it is processed")
+            });
+            let w = r[2] - r[0];
+            assert!(
+                w >= 1.0 && r[0] >= t[0] && r[2] <= t[2],
+                "tile {t:?} region {r:?}"
+            );
+            if w < 2.0 {
+                slivers += 1;
+            }
+        }
+        assert!(
+            slivers > 0,
+            "the view should leave a sliver of one tile on screen"
+        );
     }
 
     #[test]
