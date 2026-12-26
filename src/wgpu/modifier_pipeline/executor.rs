@@ -461,14 +461,32 @@ impl ModifierPipeline {
                 let (w, h) = rect_dims(r, fit_scale);
                 w <= limit_dim && h <= limit_dim
             };
-            let mut cur = snap_region(roi::dilate(u_disp, ROI_MARGIN_PX), pitch, full_w, full_h);
+            // Walk back through each stage's own space, as the render below
+            // does. Measuring every stage against the source frame made a
+            // whole-frame or column stage after a crop of a large photo look
+            // as big as the photo, and halved its quality for nothing.
+            let (dw, dh) = (out_spec_doc.w as f32, out_spec_doc.h as f32);
+            let visible_doc = to_doc(
+                roi::dilate(u_disp, ROI_MARGIN_PX),
+                chain_kept,
+                (out_spec_doc.w, out_spec_doc.h),
+                chain_offset,
+            );
+            let mut cur = snap_region(roi::clamp_region(visible_doc, dw, dh), pitch, dw, dh);
             let mut ok = fits(cur);
             for k in (0..classes.len()).rev() {
+                let (iw, ih) = (specs[k].input.w as f32, specs[k].input.h as f32);
+                let r = match &plan[k] {
+                    PlanItem::Step(_, m) => {
+                        roi::unmap_stage(&m.kind, specs[k].input, specs[k].output, cur)
+                    }
+                    PlanItem::Fused(_) => cur,
+                };
                 cur = snap_region(
-                    roi::input_needed(class_at(k, fit_scale), cur, full_w, full_h),
+                    roi::input_needed(class_at(k, fit_scale), r, iw, ih),
                     pitch,
-                    full_w,
-                    full_h,
+                    iw,
+                    ih,
                 );
                 ok &= fits(cur);
                 if matches!(classes[k], StepClass::Scanline { .. }) {

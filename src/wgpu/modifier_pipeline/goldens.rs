@@ -408,6 +408,39 @@ fn oversized_sort_lines_reduce_scale_instead_of_failing() {
     );
 }
 
+#[test]
+fn a_column_sort_after_a_crop_is_sized_by_the_crop_not_the_source() {
+    use crate::modifiers::kinds::Crop;
+    let _serialize = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((device, queue)) = try_device() else {
+        return;
+    };
+    let (w, h) = (20000u32, 512u32);
+    let image = ImageData::new(test_pixels(w, h), w, h);
+    let source = make_source(&device, &queue, &image, None);
+    let mut chain = vec![Modifier::new(ModifierKind::Crop(Crop {
+        x: 1000.0,
+        y: 0.0,
+        width: 2000.0,
+        height: h as f32,
+    }))];
+    chain.extend(sort_cardinal_chain_angle(90.0));
+    let mut mp = ModifierPipeline::new(&device, w, h);
+    converge(&mut mp, &device, &queue, &source, &chain, "crop-then-sort");
+    let scales: Vec<f32> = mp
+        .tile_outputs
+        .iter()
+        .flatten()
+        .map(|o| o.quality_scale)
+        .collect();
+    assert!(!scales.is_empty(), "nothing rendered");
+    assert!(
+        scales.iter().all(|&q| q == 1.0),
+        "a 2000x512 crop fits every limit, but it rendered at {scales:?}: the fit \
+         measured the sort against the 20000px source"
+    );
+}
+
 fn sort_cardinal_chain_angle(angle: f32) -> Vec<Modifier> {
     vec![Modifier::new(ModifierKind::PixelSort(PixelSort {
         threshold: 0.4,
