@@ -41,7 +41,7 @@ pub struct ModUniforms {
     src_size: [f32; 2],
     full_size_px: [f32; 2],
     _pad3: [f32; 2],
-    entries: [ModEntry; 32],
+    entries: [ModEntry; MAX_FUSED],
 }
 
 pub(crate) fn make_entry(kind: u32, params: &[f32]) -> ModEntry {
@@ -59,6 +59,9 @@ pub(crate) fn make_entry(kind: u32, params: &[f32]) -> ModEntry {
     e
 }
 
+/// Pointwise modifiers one fused GPU pass can hold; the plan splits longer runs.
+pub const MAX_FUSED: usize = 32;
+
 pub fn build_segment_uniforms(
     segment: &[&Modifier],
     tile: &TileInfo,
@@ -72,7 +75,8 @@ pub fn build_segment_uniforms(
     u.src_size = src.size;
     u.full_size_px = [tile.full_w as f32, tile.full_h as f32];
     for m in segment {
-        if u.count >= 32 {
+        if u.count as usize >= MAX_FUSED {
+            debug_assert!(false, "plan_modifiers splits fused runs at MAX_FUSED");
             break;
         }
         if let Some(entry) = m.kind.pack(tile) {

@@ -154,7 +154,7 @@ mod tests {
                 exposure: 0.01 * (i % 7) as f32,
             })));
         }
-        assert_oracle("pointwise-40", chain, 0x3a3bab73381050fb);
+        assert_oracle("pointwise-40", chain, 0xf22595c18ff61ada);
     }
 
     #[test]

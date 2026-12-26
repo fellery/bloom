@@ -160,6 +160,9 @@ pub fn plan_modifiers(modifiers: &[Modifier]) -> Vec<PlanItem<'_>> {
             }
             plan.push(PlanItem::Step(i, m));
         } else {
+            if current.len() == crate::modifiers::gpu::MAX_FUSED {
+                plan.push(PlanItem::Fused(std::mem::take(&mut current)));
+            }
             current.push(m);
         }
     }
