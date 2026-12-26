@@ -256,11 +256,15 @@ impl ImageData {
                 decoder.read_image(&mut buf)?;
                 let floats: &[f32] = cast_slice(&buf);
                 for chunk in floats.chunks_exact(4) {
-                    let scale = Self::tonemap_scale(chunk[0], chunk[1], chunk[2]);
-                    pixels.push(Self::tonemap_channel(chunk[0], scale));
-                    pixels.push(Self::tonemap_channel(chunk[1], scale));
-                    pixels.push(Self::tonemap_channel(chunk[2], scale));
-                    pixels.push((chunk[3].clamp(0.0, 1.0) * 255.0) as u8);
+                    // EXR color is premultiplied; everything after this is straight.
+                    let a = chunk[3].clamp(0.0, 1.0);
+                    let k = if a > 0.0 { 1.0 / a } else { 1.0 };
+                    let (r, g, b) = (chunk[0] * k, chunk[1] * k, chunk[2] * k);
+                    let scale = Self::tonemap_scale(r, g, b);
+                    pixels.push(Self::tonemap_channel(r, scale));
+                    pixels.push(Self::tonemap_channel(g, scale));
+                    pixels.push(Self::tonemap_channel(b, scale));
+                    pixels.push((a * 255.0) as u8);
                 }
             }
             _ => return Self::load(path),
@@ -1078,6 +1082,24 @@ mod tests {
             b.extend_from_slice(plane);
         }
         b
+    }
+
+    #[test]
+    fn exr_alpha_is_unpremultiplied() {
+        let path = std::env::temp_dir().join("bloom-test-premultiplied.exr");
+        let img = image::Rgba32FImage::from_raw(
+            2,
+            1,
+            vec![0.5, 0.25, 0.125, 1.0, 0.25, 0.125, 0.0625, 0.5],
+        )
+        .unwrap();
+        img.save_with_format(&path, image::ImageFormat::OpenExr)
+            .unwrap();
+        let loaded = ImageData::load_exr(&path);
+        let _ = std::fs::remove_file(&path);
+        let px = loaded.expect("exr loads").pixels_snapshot();
+        assert_eq!(&px[0..3], &px[4..7], "same color at half coverage: {px:?}");
+        assert_eq!(px[7], 127);
     }
 
     fn load_bytes(name: &str, bytes: &[u8]) -> Result<ImageData, ImageError> {
