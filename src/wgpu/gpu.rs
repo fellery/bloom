@@ -32,6 +32,29 @@ pub fn fullscreen_pipeline(
     blend: BlendState,
     bind_group_layout: &BindGroupLayout,
 ) -> RenderPipeline {
+    fullscreen_pipeline_with(
+        device,
+        shader_src,
+        "fs_main",
+        label,
+        topology,
+        format,
+        blend,
+        bind_group_layout,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn fullscreen_pipeline_with(
+    device: &Device,
+    shader_src: &str,
+    fragment_entry: &str,
+    label: Option<&str>,
+    topology: PrimitiveTopology,
+    format: TextureFormat,
+    blend: BlendState,
+    bind_group_layout: &BindGroupLayout,
+) -> RenderPipeline {
     let shader = device.create_shader_module(ShaderModuleDescriptor {
         label,
         source: ShaderSource::Wgsl(Cow::Borrowed(shader_src)),
@@ -60,7 +83,7 @@ pub fn fullscreen_pipeline(
         multisample: MultisampleState::default(),
         fragment: Some(FragmentState {
             module: &shader,
-            entry_point: Some("fs_main"),
+            entry_point: Some(fragment_entry),
             targets: &[Some(ColorTargetState {
                 format,
                 blend: Some(blend),

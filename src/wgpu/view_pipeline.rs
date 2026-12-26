@@ -565,7 +565,7 @@ impl ViewPipeline {
         bounds: &Rectangle,
         smooth_zoom_in: bool,
     ) {
-        let mut bind_groups: Vec<&BindGroup> = Vec::new();
+        let mut bind_groups: Vec<(&BindGroup, bool)> = Vec::new();
 
         if let Some(source) = &self.source {
             let zoomed_out = source.physical_scale < 1.0 - 1e-6;
@@ -576,7 +576,7 @@ impl ViewPipeline {
                         continue;
                     }
                     if let Some(bg) = mp.tile_display_bg(i, nearest) {
-                        bind_groups.push(bg);
+                        bind_groups.push((bg, !nearest));
                     }
                 }
             } else {
@@ -585,16 +585,16 @@ impl ViewPipeline {
                         continue;
                     }
                     bind_groups.push(if zoomed_out {
-                        &tile.zoom_out_bind_group
+                        (&tile.zoom_out_bind_group, true)
                     } else if smooth_zoom_in {
-                        &tile.linear_bind_group
+                        (&tile.linear_bind_group, true)
                     } else {
-                        &tile.nearest_bind_group
+                        (&tile.nearest_bind_group, false)
                     });
                 }
             }
         } else {
-            bind_groups.push(&self.placeholder_bind_group);
+            bind_groups.push((&self.placeholder_bind_group, false));
         }
 
         if bind_groups.is_empty() {
@@ -633,8 +633,8 @@ impl ViewPipeline {
             clip_bounds.height,
         );
 
-        for bg in bind_groups {
-            self.display.draw(&mut pass, bg);
+        for (bg, filtered) in bind_groups {
+            self.display.draw(&mut pass, bg, filtered);
         }
     }
 
