@@ -99,6 +99,10 @@ pub struct TiledSource {
     pub mips_dirty: bool,
 }
 
+/// The longest a tile upload waits for the one before it to land. Waiting only
+/// bounds staging memory, so on a timeout the upload simply goes on.
+const UPLOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 #[allow(clippy::too_many_arguments)]
 fn write_tile_texture(
     queue: &Queue,
@@ -216,8 +220,13 @@ impl TiledSource {
         let cols = image.width.div_ceil(max_dim);
         let rows = image.height.div_ceil(max_dim);
 
-        let max_tile_bytes = (max_dim * max_dim * 4) as usize;
-        let mut tile_pixels = Vec::with_capacity(max_tile_bytes);
+        // Grows only for tiles narrower than the image; a one-tile image never
+        // touches it, so reserving a whole tile up front would commit 256 MiB.
+        let mut tile_pixels = Vec::new();
+        // Each tile's upload is staged in host memory until it is submitted.
+        // Submitting per tile and waiting one tile behind keeps that at about
+        // two tiles, not a second copy of the whole image.
+        let mut in_flight: Option<iced::wgpu::SubmissionIndex> = None;
 
         let mut tiles = Vec::with_capacity((cols * rows) as usize);
 
@@ -254,6 +263,12 @@ impl TiledSource {
                     Some(&format!("{label}:source")),
                 );
 
+                if let Some(index) = in_flight.take() {
+                    let _ = device.poll(iced::wgpu::PollType::Wait {
+                        submission_index: Some(index),
+                        timeout: Some(UPLOAD_WAIT),
+                    });
+                }
                 write_tile_texture(
                     queue,
                     &source_texture,
@@ -265,6 +280,7 @@ impl TiledSource {
                     image_pixels.as_slice(),
                     &mut tile_pixels,
                 );
+                in_flight = Some(queue.submit(std::iter::empty()));
 
                 if mipmap_zoom_out && mip_count > 1 {
                     regen_tile_mipmaps(
@@ -369,8 +385,15 @@ impl TiledSource {
         let full_width = self.full_width;
         let needs_mips = self.has_mipmaps && self.physical_scale < 1.0 - 1e-6;
         let mut scratch = Vec::new();
+        let mut in_flight: Option<iced::wgpu::SubmissionIndex> = None;
 
         for tile in &self.tiles {
+            if let Some(index) = in_flight.take() {
+                let _ = device.poll(iced::wgpu::PollType::Wait {
+                    submission_index: Some(index),
+                    timeout: Some(UPLOAD_WAIT),
+                });
+            }
             write_tile_texture(
                 queue,
                 &tile._source_texture,
@@ -382,6 +405,7 @@ impl TiledSource {
                 image_pixels.as_slice(),
                 &mut scratch,
             );
+            in_flight = Some(queue.submit(std::iter::empty()));
 
             if needs_mips && tile.mip_count > 1 {
                 regen_tile_mipmaps(
