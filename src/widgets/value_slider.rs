@@ -211,7 +211,7 @@ impl<Message> ValueSlider<Message> {
     }
 
     fn anchor(&self) -> Option<f32> {
-        (self.min < 0.0 && self.max > 0.0).then(|| -self.min / (self.max - self.min))
+        (self.min < 0.0 && self.max > 0.0).then_some(-self.min / (self.max - self.min))
     }
 
     fn fill_span(&self) -> (f32, f32) {
