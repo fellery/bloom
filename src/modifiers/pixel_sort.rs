@@ -4,6 +4,11 @@
 //! Index arithmetic here must be done in usize. Computing y * width + x in i32
 //! wraps negative once an image passes 2.1 billion pixels, which panicked on a
 //! 50000x50000 export.
+//!
+//! The sort key is integer luma with weights summing to 256, computed the same
+//! way in the GPU shaders. A float key let the GPU round a value at .5 the
+//! other way (fused multiply-add), which moved that pixel elsewhere in its run,
+//! so the preview and the export sorted differently.
 
 use rayon::prelude::*;
 
@@ -108,8 +113,7 @@ fn gcd(a: u32, b: u32) -> u32 {
 }
 
 pub fn key_of(p: &[u8]) -> u8 {
-    let y = 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32;
-    (y + 0.5).clamp(0.0, 255.0) as u8
+    ((54 * p[0] as u32 + 183 * p[1] as u32 + 19 * p[2] as u32 + 128) >> 8) as u8
 }
 
 pub fn key_cutoff(threshold: f32) -> u8 {

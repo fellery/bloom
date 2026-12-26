@@ -267,7 +267,6 @@ pub struct ViewPipeline {
     pub mipmap_zoom_out: bool,
     last_view: Option<DisplayUniforms>,
     view_changed_at: std::time::Instant,
-    format: TextureFormat,
 }
 
 const VIEW_SETTLE: std::time::Duration = std::time::Duration::from_millis(120);
@@ -517,7 +516,7 @@ impl ViewPipeline {
             .is_none_or(|mp| mp.width != w || mp.height != h);
 
         if needs_create {
-            let mut mp = ModifierPipeline::new(device, self.format, w, h);
+            let mut mp = ModifierPipeline::new(device, w, h);
             mp.prepare(device, queue, source, modifiers, false);
             self.modifier_pipeline = Some(mp);
         } else if let Some(mp) = &mut self.modifier_pipeline {
@@ -728,7 +727,6 @@ impl Pipeline for ViewPipeline {
             last_checker_uniforms: None,
             last_view: None,
             view_changed_at: std::time::Instant::now() - VIEW_SETTLE * 2,
-            format,
         }
     }
 }

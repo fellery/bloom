@@ -109,7 +109,7 @@ mod tests {
     ) -> Option<Duration> {
         let mut best: Option<Duration> = None;
         for _ in 0..RUNS {
-            let mut mp = ModifierPipeline::new(device, TextureFormat::Rgba8Unorm, W, H);
+            let mut mp = ModifierPipeline::new(device, W, H);
             let t = Instant::now();
             let mut dirty = true;
             let mut converged = false;
@@ -152,7 +152,7 @@ mod tests {
         w: u32,
         h: u32,
     ) -> Option<u32> {
-        let mut mp = ModifierPipeline::new(device, TextureFormat::Rgba8Unorm, w, h);
+        let mut mp = ModifierPipeline::new(device, w, h);
         let mut dirty = true;
         for n in 1..=256u32 {
             mp.prepare(device, queue, source, modifiers, dirty);
@@ -574,7 +574,7 @@ GPU small-image baseline -- {SW}x{SH} source, best of {RUNS}"
                 ("300->400 no refit", 300.0, 400.0, false),
                 ("300->400 refit", 300.0, 400.0, true),
             ] {
-                let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, sw, sh);
+                let mut mp = ModifierPipeline::new(&device, sw, sh);
                 let ticks = 20u32;
                 let t = Instant::now();
                 for i in 0..ticks {

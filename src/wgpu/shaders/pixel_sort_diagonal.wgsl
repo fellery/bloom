@@ -18,11 +18,10 @@ struct PixelSortDiagUniforms {
 @group(0) @binding(2) var<storage, read_write> dst: array<u32>;
 
 fn luma(p: u32) -> u32 {
-    let r = f32(p & 0xffu);
-    let g = f32((p >> 8u) & 0xffu);
-    let b = f32((p >> 16u) & 0xffu);
-    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    return u32(clamp(y + 0.5, 0.0, 255.0));
+    let r = p & 0xffu;
+    let g = (p >> 8u) & 0xffu;
+    let b = (p >> 16u) & 0xffu;
+    return (54u * r + 183u * g + 19u * b + 128u) >> 8u;
 }
 
 fn line_addr(x0: u32, y0: u32, i: u32) -> u32 {

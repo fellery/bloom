@@ -209,7 +209,7 @@ mod tests {
                 threshold: 0.45,
                 angle: 0.0,
             }))],
-            0xbe3d22af14f22a53,
+            0xf57d0f03fa962f27,
         );
     }
 
@@ -221,7 +221,7 @@ mod tests {
                 threshold: 0.45,
                 angle: 90.0,
             }))],
-            0xd1772554e8cfe8ab,
+            0xae5eb9d48eeaa103,
         );
     }
 
@@ -233,7 +233,7 @@ mod tests {
                 threshold: 0.45,
                 angle: 30.0,
             }))],
-            0xdf7d6e7871c69feb,
+            0xde43f3619be18693,
         );
     }
 
@@ -392,7 +392,7 @@ mod tests {
                 })),
                 m(ModifierKind::Posterize(Posterize { levels: 4 })),
             ],
-            0xdc0279ea156407ce,
+            0x5eec9e4d11ca52b8,
         );
     }
 

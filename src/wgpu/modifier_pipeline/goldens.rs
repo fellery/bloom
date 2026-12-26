@@ -321,7 +321,7 @@ fn run_roi_golden(
          exercise anything the full-bounds goldens miss"
     );
 
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, w, h);
+    let mut mp = ModifierPipeline::new(&device, w, h);
     converge(&mut mp, &device, &queue, &source, modifiers, label);
 
     let strict = source
@@ -374,7 +374,7 @@ fn tiling_invisible_blur_at_downscale() {
         let image = ImageData::new(pixels, GOLDEN_W, GOLDEN_H);
         let mut source = make_source(&device, &queue, &image, tile_dim);
         source.physical_scale = 0.4;
-        let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, GOLDEN_W, GOLDEN_H);
+        let mut mp = ModifierPipeline::new(&device, GOLDEN_W, GOLDEN_H);
         converge(&mut mp, &device, &queue, &source, &chain, "downscale");
         outs.push(assemble_scaled(&device, &queue, &mp, &source, 0.5));
     }
@@ -397,7 +397,7 @@ fn oversized_sort_lines_reduce_scale_instead_of_failing() {
     let source = make_source(&device, &queue, &image, None);
     assert!(source.tiles.len() > 1);
     let chain = sort_cardinal_chain_angle(0.0);
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, w, h);
+    let mut mp = ModifierPipeline::new(&device, w, h);
     converge(&mut mp, &device, &queue, &source, &chain, "oversized-sort");
     let o = mp.tile_outputs[0].as_ref().expect("output");
     assert!(o.valid);
@@ -426,7 +426,7 @@ fn kernel_chain_handles_missing_tile_roi() {
     let mut source = make_source(&device, &queue, &image, Some(FORCED_TILE_DIM));
     source.tiles[3].proc_rect_px = None;
     let chain = blur_chain();
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, GOLDEN_W, GOLDEN_H);
+    let mut mp = ModifierPipeline::new(&device, GOLDEN_W, GOLDEN_H);
     converge(&mut mp, &device, &queue, &source, &chain, "missing-roi");
     let gpu_img = assemble(&device, &queue, &mp, &source);
     let cpu_img = crate::modifiers::cpu::render_full(&chain, &[], &[], &pixels, GOLDEN_W, GOLDEN_H);
@@ -505,7 +505,7 @@ fn run_golden_dims(
         );
     }
 
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, w, h);
+    let mut mp = ModifierPipeline::new(&device, w, h);
     converge(&mut mp, &device, &queue, &source, modifiers, label);
 
     let doc = crate::modifiers::plan::chain_output_spec(
@@ -576,7 +576,7 @@ pub(super) fn parity_probe(modifiers: &[Modifier], tol: u8) -> ParityOutcome {
     let image = ImageData::new(pixels.clone(), w, h);
     let source = make_source(&device, &queue, &image, None);
 
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, w, h);
+    let mut mp = ModifierPipeline::new(&device, w, h);
     converge(&mut mp, &device, &queue, &source, modifiers, "parity");
 
     let gpu = assemble(&device, &queue, &mp, &source);
@@ -699,7 +699,7 @@ fn a_cropped_chain_covers_its_roi_at_every_zoom() {
             let image = ImageData::new(pixels, w, h);
             let mut source = make_source(&device, &queue, &image, Some(FORCED_TILE_DIM));
             set_partial_roi(&mut source, frac);
-            let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, w, h);
+            let mut mp = ModifierPipeline::new(&device, w, h);
             let label = format!("crop-roi/{chain_label}/{frac}");
             converge(&mut mp, &device, &queue, &source, &chain, &label);
 
@@ -822,7 +822,7 @@ fn a_crop_whose_slab_already_fits_skips_the_texture_copy() {
     ] {
         let image = ImageData::new(test_pixels(w, h), w, h);
         let source = make_source(&device, &queue, &image, None);
-        let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, w, h);
+        let mut mp = ModifierPipeline::new(&device, w, h);
         converge(&mut mp, &device, &queue, &source, &chain, label);
 
         assert!(
@@ -856,7 +856,7 @@ fn blur_extreme_radius_converges_capped() {
     let chain = vec![Modifier::new(ModifierKind::GaussianBlur(GaussianBlur {
         radius: 500.0,
     }))];
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, w, h);
+    let mut mp = ModifierPipeline::new(&device, w, h);
     converge(&mut mp, &device, &queue, &source, &chain, "blur-500");
     let out = assemble(&device, &queue, &mp, &source);
     assert!(out.chunks_exact(4).any(|p| p[0] > 0 && p[3] > 0));
@@ -932,7 +932,7 @@ fn golden_drawing_multi_tile() {
     });
     let chain = vec![Modifier::new(ModifierKind::Drawing(d))];
 
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, GOLDEN_W, GOLDEN_H);
+    let mut mp = ModifierPipeline::new(&device, GOLDEN_W, GOLDEN_H);
     converge(&mut mp, &device, &queue, &source, &chain, "drawing/2x2");
     let gpu_img = assemble(&device, &queue, &mp, &source);
 
@@ -1010,6 +1010,35 @@ fn roi_blur_partial_viewport() {
 }
 
 #[test]
+fn roi_long_horizontal_sort_partial_viewport() {
+    run_roi_golden(
+        "roi/long-sort",
+        &sort_cardinal_chain_angle(0.0),
+        1024,
+        0.42,
+        0,
+        2048,
+        2048,
+    );
+}
+
+#[test]
+fn roi_two_sorts_in_a_row_partial_viewport() {
+    let mut chain = sort_cardinal_chain_angle(0.0);
+    chain.extend(sort_cardinal_chain_angle(90.0));
+    run_roi_golden("roi/sort-then-sort", &chain, 1024, 0.42, 0, 2048, 2048);
+}
+
+#[test]
+fn roi_sort_after_an_identity_resize_partial_viewport() {
+    let mut chain = vec![Modifier::new(ModifierKind::Resize(
+        crate::modifiers::kinds::Resize::default(),
+    ))];
+    chain.extend(sort_cardinal_chain_angle(0.0));
+    run_roi_golden("roi/resize-then-sort", &chain, 1024, 0.42, 0, 2048, 2048);
+}
+
+#[test]
 fn roi_chromatic_aberration_partial_viewport() {
     run_roi_golden("roi/ca", &ca_chain(), 1024, 0.42, 4, 2048, 2048);
 }
@@ -1075,7 +1104,7 @@ fn run_resize_roi_golden(
     );
 
     let out = chain_output_spec(ImageSpec::new(w, h), &plan_modifiers(modifiers));
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, w, h);
+    let mut mp = ModifierPipeline::new(&device, w, h);
     converge(&mut mp, &device, &queue, &source, modifiers, label);
 
     let cpu_full = crate::modifiers::cpu::render_full(modifiers, &[], &[], &pixels, w, h);
@@ -1165,7 +1194,7 @@ fn doc_size_is_reported_even_when_every_tile_is_culled() {
     let pixels = test_pixels(GOLDEN_W, GOLDEN_H);
     let image = ImageData::new(pixels, GOLDEN_W, GOLDEN_H);
     let mut source = make_source(&device, &queue, &image, None);
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, GOLDEN_W, GOLDEN_H);
+    let mut mp = ModifierPipeline::new(&device, GOLDEN_W, GOLDEN_H);
 
     let resize = vec![Modifier::new(ModifierKind::Resize(Resize {
         mode: ResizeMode::Percent,
@@ -1202,7 +1231,7 @@ fn resize_only_stack_renders_through_the_pipeline() {
     let pixels = test_pixels(GOLDEN_W, GOLDEN_H);
     let image = ImageData::new(pixels, GOLDEN_W, GOLDEN_H);
     let source = make_source(&device, &queue, &image, None);
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, GOLDEN_W, GOLDEN_H);
+    let mut mp = ModifierPipeline::new(&device, GOLDEN_W, GOLDEN_H);
 
     let resize = vec![Modifier::new(ModifierKind::Resize(Resize {
         mode: ResizeMode::Percent,
@@ -1251,7 +1280,7 @@ fn run_resize_golden(label: &str, modifiers: &[Modifier], tile_dim: Option<u32>,
         "{label}: this harness is for chains that change size"
     );
 
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, GOLDEN_W, GOLDEN_H);
+    let mut mp = ModifierPipeline::new(&device, GOLDEN_W, GOLDEN_H);
     converge(&mut mp, &device, &queue, &source, modifiers, label);
 
     let gpu_img = assemble_output(&device, &queue, &mp, &source, out.w, out.h);
@@ -1564,7 +1593,7 @@ fn tiles_cover_an_odd_sized_document_without_a_resize() {
         return;
     };
     let (source, _image) = real_source(&device, &queue);
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, REAL_W, REAL_H);
+    let mut mp = ModifierPipeline::new(&device, REAL_W, REAL_H);
     let chain = pointwise_chain();
     converge(&mut mp, &device, &queue, &source, &chain, "cover/plain");
     assert_tiles_cover_document(&mp, &source, REAL_W, REAL_H, "cover/plain");
@@ -1577,7 +1606,7 @@ fn tile_geometry_is_stable_across_frames() {
         return;
     };
     let (source, _image) = real_source(&device, &queue);
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, REAL_W, REAL_H);
+    let mut mp = ModifierPipeline::new(&device, REAL_W, REAL_H);
     let chain = pointwise_chain();
     assert_geometry_is_stable(
         &mut mp,
@@ -1596,7 +1625,7 @@ fn tile_geometry_is_stable_with_a_blur() {
         return;
     };
     let (source, _image) = real_source(&device, &queue);
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, REAL_W, REAL_H);
+    let mut mp = ModifierPipeline::new(&device, REAL_W, REAL_H);
     assert_geometry_is_stable(
         &mut mp,
         &device,
@@ -1617,7 +1646,7 @@ fn tiles_cover_a_resized_odd_sized_document() {
         return;
     };
     let (source, _image) = real_source(&device, &queue);
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, REAL_W, REAL_H);
+    let mut mp = ModifierPipeline::new(&device, REAL_W, REAL_H);
 
     let chain = vec![Modifier::new(ModifierKind::Resize(Resize {
         mode: ResizeMode::Percent,
@@ -1647,7 +1676,7 @@ fn tiles_cover_a_cropped_document() {
         ("cover/cropped-offset", 240.0, 310.0, 700.0, 700.0),
     ] {
         let (source, _image) = real_source(&device, &queue);
-        let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, REAL_W, REAL_H);
+        let mut mp = ModifierPipeline::new(&device, REAL_W, REAL_H);
         let chain = vec![Modifier::new(ModifierKind::Crop(Crop {
             x,
             y,
@@ -1671,7 +1700,7 @@ fn tiles_cover_an_upscaled_odd_sized_document() {
         return;
     };
     let (source, _image) = real_source(&device, &queue);
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, REAL_W, REAL_H);
+    let mut mp = ModifierPipeline::new(&device, REAL_W, REAL_H);
 
     let chain = vec![Modifier::new(ModifierKind::Resize(Resize {
         mode: ResizeMode::Percent,
@@ -1700,7 +1729,7 @@ fn moving_a_crop_does_not_reuse_outputs_from_its_old_position() {
     let image = ImageData::new(pixels.clone(), w, h);
     let mut source = make_source(&device, &queue, &image, Some(512));
     set_partial_roi(&mut source, 0.5);
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, w, h);
+    let mut mp = ModifierPipeline::new(&device, w, h);
 
     for (x, y) in [
         (0.0f32, 0.0f32),
@@ -1748,7 +1777,7 @@ fn panning_places_a_cropped_documents_quads_where_prepare_does() {
         height: 700.0,
     }))];
 
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, REAL_W, REAL_H);
+    let mut mp = ModifierPipeline::new(&device, REAL_W, REAL_H);
     converge(&mut mp, &device, &queue, &source, &chain, "pan/crop");
 
     let before: Vec<Option<[f32; 4]>> = (0..source.tiles.len())
@@ -1805,7 +1834,7 @@ fn changing_the_resize_does_not_reuse_stale_outputs() {
     let pixels = test_pixels(w, h);
     let image = ImageData::new(pixels, w, h);
     let source = make_source(&device, &queue, &image, Some(512));
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, w, h);
+    let mut mp = ModifierPipeline::new(&device, w, h);
 
     for pct in [90.0f32, 70.0, 55.0, 40.0, 25.0, 60.0, 95.0] {
         let chain = vec![
@@ -1853,7 +1882,7 @@ fn rows_across_a_band_boundary_match_the_oracle() {
     let pixels = test_pixels(w, h);
     let image = ImageData::new(pixels.clone(), w, h);
     let source = make_source(&device, &queue, &image, Some(512));
-    let mut mp = ModifierPipeline::new(&device, TextureFormat::Rgba8Unorm, w, h);
+    let mut mp = ModifierPipeline::new(&device, w, h);
 
     let chain = vec![Modifier::new(ModifierKind::Resize(Resize {
         mode: ResizeMode::Percent,

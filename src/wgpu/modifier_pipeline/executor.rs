@@ -779,8 +779,22 @@ impl ModifierPipeline {
                             height: sh,
                             depth_or_array_layers: 1,
                         };
+                        let from = scale_rect(prev.rect, scale);
+                        let want = scale_rect(out_r, scale);
+                        debug_assert!(
+                            want[0] >= from[0] && want[1] >= from[1],
+                            "the sort's region {out_r:?} starts outside its input {:?}",
+                            prev.rect
+                        );
                         encoder.copy_texture_to_buffer(
-                            tex_copy_info(&prev.tex, iced::wgpu::Origin3d::ZERO),
+                            tex_copy_info(
+                                &prev.tex,
+                                iced::wgpu::Origin3d {
+                                    x: want[0].saturating_sub(from[0]),
+                                    y: want[1].saturating_sub(from[1]),
+                                    z: 0,
+                                },
+                            ),
                             iced::wgpu::TexelCopyBufferInfo {
                                 buffer: src_buf,
                                 layout,

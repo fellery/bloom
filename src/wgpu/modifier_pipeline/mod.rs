@@ -294,8 +294,15 @@ pub struct ModifierPipeline {
     pub height: u32,
 }
 
+/// Every texture the chain renders into. It is fixed rather than the surface
+/// format: Pixel Sort reads texels as raw RGBA bytes, which a Bgra8Unorm
+/// surface (the usual one on Windows, macOS and Vulkan) swapped red and blue
+/// in, and every GPU test runs in this format, so the preview has to too.
+pub const STAGE_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
+
 impl ModifierPipeline {
-    pub fn new(device: &Device, format: TextureFormat, width: u32, height: u32) -> Self {
+    pub fn new(device: &Device, width: u32, height: u32) -> Self {
+        let format = STAGE_FORMAT;
         let display_bgl = gpu::standard_bind_group_layout(
             device,
             ShaderStages::VERTEX_FRAGMENT,
