@@ -6,12 +6,14 @@
 
 use std::sync::Arc;
 
-use crate::modifiers::cpu::smoothstep;
 use crate::modifiers::kinds::Text;
-use crate::modifiers::text_render::{self, GlyphSdf, SDF_EDGE};
+use crate::modifiers::text_render::{self, GlyphSdf, SDF_EDGE, SDF_PX_RANGE};
 
 struct CpuGlyph {
     sdf: Arc<GlyphSdf>,
+    /// How much the distance field changes across one output pixel, so edges
+    /// ramp over one pixel as the GPU's fwidth makes them.
+    ramp: f32,
     x0: f32,
     y0: f32,
     x1: f32,
@@ -28,7 +30,6 @@ pub struct TextRaster {
     block_h: f32,
     cos: f32,
     sin: f32,
-    aa: f32,
     color: [f32; 3],
     opacity: f32,
 }
@@ -49,6 +50,7 @@ impl TextRaster {
             .glyphs
             .iter()
             .map(|g| CpuGlyph {
+                ramp: (g.sdf.width as f32 / g.w.max(1e-3)) / SDF_PX_RANGE,
                 sdf: g.sdf.clone(),
                 x0: g.x,
                 y0: g.y,
@@ -58,8 +60,6 @@ impl TextRaster {
             .collect();
 
         let (sin, cos) = text.rotation.to_radians().sin_cos();
-        let px_per_unit = block_w.max(block_h).max(1.0);
-        let aa = (1.5 / px_per_unit).clamp(1e-4, 0.5);
 
         Some(Self {
             glyphs,
@@ -71,7 +71,6 @@ impl TextRaster {
             block_h,
             cos,
             sin,
-            aa,
             color: [text.r, text.g, text.b],
             opacity: text.opacity,
         })
@@ -100,7 +99,7 @@ impl TextRaster {
             let gu = (bx - g.x0) / (g.x1 - g.x0);
             let gv = (by - g.y0) / (g.y1 - g.y0);
             let d = sample_sdf(&g.sdf, gu, gv);
-            let c = smoothstep(SDF_EDGE - self.aa, SDF_EDGE + self.aa, d);
+            let c = ((d - SDF_EDGE) / g.ramp.max(1e-6) + 0.5).clamp(0.0, 1.0);
             coverage = coverage.max(c);
         }
 
@@ -182,6 +181,33 @@ mod tests {
 
     fn raster(text: &Text, w: u32, h: u32) -> Option<TextRaster> {
         TextRaster::build(text, w, h)
+    }
+
+    #[test]
+    fn a_long_caption_still_has_soft_edges() {
+        let text = Text {
+            content: "Hello world, this is a caption".into(),
+            size: 24.0,
+            ..Default::default()
+        };
+        let (w, h) = (600, 100);
+        let r = raster(&text, w, h).expect("raster");
+        let (mut covered, mut soft) = (0, 0);
+        for y in 0..h {
+            for x in 0..w {
+                if let Some(px) = r.sample(x as f32 + 0.5, y as f32 + 0.5) {
+                    covered += 1;
+                    if px[3] > 0.05 && px[3] < 0.95 {
+                        soft += 1;
+                    }
+                }
+            }
+        }
+        assert!(covered > 500, "the caption should cover the image");
+        assert!(
+            soft * 4 > covered,
+            "only {soft} of {covered} covered pixels are on a soft edge: the text is aliased"
+        );
     }
 
     #[test]
