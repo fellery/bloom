@@ -2195,3 +2195,41 @@ fn a_full_glyph_atlas_grows_instead_of_dropping_glyphs() {
         "the layers should settle once the atlas has room"
     );
 }
+
+#[test]
+fn a_pointwise_stack_does_not_reuse_a_tile_rendered_in_another_document() {
+    use crate::modifiers::kinds::{Resize, ResizeFilter, ResizeMode};
+    let _serialize = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((device, queue)) = try_device() else {
+        return;
+    };
+    let (w, h) = (GOLDEN_W, GOLDEN_H);
+    let pixels = test_pixels(w, h);
+    let image = ImageData::new(pixels.clone(), w, h);
+    let source = make_source(&device, &queue, &image, Some(FORCED_TILE_DIM));
+    let mut mp = ModifierPipeline::new(&device, w, h);
+
+    let exposure = Modifier::new(ModifierKind::Exposure(Exposure { exposure: 0.5 }));
+    let doubled = vec![
+        Modifier::new(ModifierKind::Resize(Resize {
+            mode: ResizeMode::Percent,
+            width: 200.0,
+            height: 200.0,
+            filter: ResizeFilter::Bilinear,
+            lock_aspect: true,
+        })),
+        exposure.clone(),
+    ];
+    converge(&mut mp, &device, &queue, &source, &doubled, "doubled");
+    let pointwise = vec![exposure];
+    converge(&mut mp, &device, &queue, &source, &pointwise, "pointwise");
+
+    let gpu_img = assemble(&device, &queue, &mp, &source);
+    let cpu_img = crate::modifiers::cpu::render_full(&pointwise, &[], &[], &pixels, w, h);
+    let (max_d, pct) = diff_stats(&gpu_img, &cpu_img, 1);
+    assert!(
+        max_d <= 1,
+        "tiles reused from the doubled document show the wrong region: \
+         max diff {max_d} ({pct:.2}% over)"
+    );
+}

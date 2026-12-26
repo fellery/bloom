@@ -236,13 +236,25 @@ impl ModifierPipeline {
             }
 
             let visible_roi = tile.proc_rect_px;
+            // A pointwise stack renders in source space; an output left by a
+            // stack that changed the document holds rects in that document.
+            let source_doc = DocId {
+                size: (source.full_width, source.full_height),
+                origin: (0.0, 0.0),
+            };
             let reuse = match (self.tile_outputs[ti].as_ref(), visible_roi) {
-                (Some(o), Some(roi)) => {
-                    o.proc_px.is_some_and(|p| rect_contains(p, roi))
-                        && (o.quality_scale - cur_scale).abs() < 1e-4
-                }
+                (Some(o), Some(roi)) => can_reuse(
+                    o.doc,
+                    o.proc_px,
+                    o.quality_scale,
+                    source_doc,
+                    roi,
+                    cur_scale,
+                ),
                 (Some(o), None) => {
-                    o.proc_px.is_none() && (o.quality_scale - cur_scale).abs() < 1e-4
+                    o.doc == source_doc
+                        && o.proc_px.is_none()
+                        && (o.quality_scale - cur_scale).abs() < 1e-4
                 }
                 _ => false,
             };
