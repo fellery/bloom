@@ -616,6 +616,7 @@ fn init_ffmpeg() -> Result<(), ImageError> {
 /// The size to show a video at: its stored size stretched by the sample aspect
 /// ratio, so anamorphic video (DVD, HDV) has square pixels. A ratio above 1
 /// widens the frame and one below 1 makes it taller, so no stored pixel is lost.
+/// A ratio past MAX_SAR is a corrupt header, and would make frames too large to hold.
 pub(crate) fn display_size(
     stream: &ffmpeg::format::stream::Stream,
     decoder: &ffmpeg::decoder::Video,
@@ -633,7 +634,15 @@ pub(crate) fn display_size(
             1.0
         }
     };
-    if (sar - 1.0).abs() < 1e-3 || w == 0 || h == 0 {
+    stretch(w, h, sar)
+}
+
+/// Real anamorphic formats stay within about 2.4 either way.
+const MAX_SAR: f64 = 4.0;
+
+fn stretch(w: u32, h: u32, sar: f64) -> (u32, u32) {
+    let plausible = (1.0 / MAX_SAR..=MAX_SAR).contains(&sar);
+    if !plausible || (sar - 1.0).abs() < 1e-3 || w == 0 || h == 0 {
         (w, h)
     } else if sar > 1.0 {
         ((w as f64 * sar).round() as u32, h)
@@ -1258,11 +1267,12 @@ pub(crate) struct FrameScaler {
 }
 
 /// The YUV matrix to decode with: the frame's own, or for an untagged frame
-/// BT.709 at HD sizes and BT.601 below, as other players guess.
-fn decode_matrix(space: ffmpeg::color::Space, height: u32) -> ffmpeg::color::Space {
+/// BT.709 above SD sizes and BT.601 below, by the same rule as mpv. The width
+/// counts because a widescreen HD film can be only 544 lines tall.
+fn decode_matrix(space: ffmpeg::color::Space, width: u32, height: u32) -> ffmpeg::color::Space {
     use ffmpeg::color::Space;
     match space {
-        Space::Unspecified | Space::Reserved if height >= 720 => Space::BT709,
+        Space::Unspecified | Space::Reserved if width >= 1280 || height > 576 => Space::BT709,
         Space::Unspecified | Space::Reserved => Space::BT470BG,
         s => s,
     }
@@ -1273,7 +1283,7 @@ fn decode_matrix(space: ffmpeg::color::Space, height: u32) -> ffmpeg::color::Spa
 /// lifts the blacks of full-range video.
 fn set_colorspace(scaler: &mut Scaler, key: ScalerKey) {
     use ffmpeg::ffi;
-    let (format, _, height, space, range) = key;
+    let (format, width, height, space, range) = key;
     // SAFETY: av_pix_fmt_desc_get returns a static descriptor or null.
     let desc = unsafe { ffi::av_pix_fmt_desc_get(format.into()) };
     if desc.is_null() {
@@ -1285,7 +1295,7 @@ fn set_colorspace(scaler: &mut Scaler, key: ScalerKey) {
     if flags & ffi::AV_PIX_FMT_FLAG_RGB as u64 != 0 || channels < 3 {
         return;
     }
-    let matrix = ffi::AVColorSpace::from(decode_matrix(space, height)) as i32;
+    let matrix = ffi::AVColorSpace::from(decode_matrix(space, width, height)) as i32;
     let full = range == ffmpeg::color::Range::JPEG
         || matches!(
             format,
@@ -1483,6 +1493,27 @@ mod tests {
             };
             assert_close(&format!("full range {color}"), got, want);
         }
+    }
+
+    #[test]
+    fn an_untagged_widescreen_hd_video_uses_the_hd_matrix() {
+        use ffmpeg::color::Space;
+        let guess = |w, h| decode_matrix(Space::Unspecified, w, h);
+        for (w, h) in [(1280, 544), (1920, 800), (1280, 720), (960, 720)] {
+            assert_eq!(guess(w, h), Space::BT709, "{w}x{h}");
+        }
+        for (w, h) in [(720, 576), (720, 480), (640, 360)] {
+            assert_eq!(guess(w, h), Space::BT470BG, "{w}x{h}");
+        }
+        assert_eq!(decode_matrix(Space::BT470BG, 1920, 1080), Space::BT470BG);
+    }
+
+    #[test]
+    fn a_nonsense_pixel_shape_is_ignored() {
+        assert_eq!(stretch(1920, 1080, 0.01), (1920, 1080));
+        assert_eq!(stretch(1920, 1080, 100.0), (1920, 1080));
+        assert_eq!(stretch(720, 480, 32.0 / 27.0), (853, 480));
+        assert_eq!(stretch(720, 480, 8.0 / 9.0), (720, 540));
     }
 
     #[test]
