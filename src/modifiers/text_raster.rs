@@ -50,7 +50,7 @@ impl TextRaster {
             .glyphs
             .iter()
             .map(|g| CpuGlyph {
-                ramp: (g.sdf.width as f32 / g.w.max(1e-3)) / SDF_PX_RANGE,
+                ramp: ((g.sdf.width as f32 / g.w.max(1e-3)) / SDF_PX_RANGE).min(1.0),
                 sdf: g.sdf.clone(),
                 x0: g.x,
                 y0: g.y,
@@ -208,6 +208,29 @@ mod tests {
             soft * 4 > covered,
             "only {soft} of {covered} covered pixels are on a soft edge: the text is aliased"
         );
+    }
+
+    #[test]
+    fn tiny_text_leaves_the_empty_part_of_a_glyph_box_clear() {
+        let text = Text {
+            content: "L".into(),
+            size: 5.0,
+            ..Default::default()
+        };
+        let r = raster(&text, 40, 40).expect("raster");
+        let g = &r.glyphs[0];
+        let mut empty = 0;
+        for i in 0..400 {
+            let (u, v) = ((i % 20) as f32 / 20.0, (i / 20) as f32 / 20.0);
+            if sample_sdf(&g.sdf, u, v) > 0.0 {
+                continue;
+            }
+            empty += 1;
+            let fx = g.x0 + u * (g.x1 - g.x0) - r.block_min_x - r.block_w * 0.5 + r.anchor_x;
+            let fy = g.y0 + v * (g.y1 - g.y0) - r.block_min_y - r.block_h * 0.5 + r.anchor_y;
+            assert_eq!(r.sample(fx, fy), None, "tinted at ({u}, {v}) of the box");
+        }
+        assert!(empty > 0, "the test needs a glyph box with an empty part");
     }
 
     #[test]
