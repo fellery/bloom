@@ -175,9 +175,11 @@ pub(crate) fn wheel_scale_msg(
 pub struct ViewProgram {
     offset: Vec2,
     image_size: Vec2,
-    /// Each crop's framing as of the last image, kept across clear_media so
-    /// the next image does not reset every crop to the whole frame.
-    cleared_framing: Option<Vec<Option<[f32; 4]>>>,
+    /// The size the crops are measured in while no image is open, kept across
+    /// clear_media so the next image does not reset them to the whole frame.
+    cleared_size: Option<(u32, u32)>,
+    /// Counts the media opened, so a new one is told from a new frame.
+    media: u64,
     scale: Scale,
     pixel_ratio: f32,
     fit_enlarges: bool,
@@ -236,7 +238,8 @@ impl Default for ViewProgram {
         Self {
             offset: Vec2::ZERO,
             image_size: Vec2::ZERO,
-            cleared_framing: None,
+            cleared_size: None,
+            media: 0,
             scale: Scale::default(),
             pixel_ratio: 1.0,
             fit_enlarges: false,
@@ -291,13 +294,7 @@ impl ViewProgram {
     }
 
     fn crop_fractions(&self) -> Vec<Option<[f32; 4]>> {
-        if self.image_size().is_none()
-            && let Some(f) = &self.cleared_framing
-            && f.len() == self.modifiers.len()
-        {
-            return f.clone();
-        }
-        match self.image_size() {
+        match self.image_size().or(self.cleared_size) {
             Some((w, h)) => crop_fractions_of(&self.modifiers, ImageSpec::new(w, h)),
             None => vec![None; self.modifiers.len()],
         }
@@ -308,6 +305,9 @@ impl ViewProgram {
     pub fn paste_stack(&mut self, stack: Vec<Modifier>, source: (u32, u32)) {
         let framing = crop_fractions_of(&stack, ImageSpec::new(source.0, source.1));
         self.modifiers = Arc::new(stack);
+        if self.image_size().is_none() {
+            self.cleared_size = Some(source);
+        }
         self.reframe_crops(&framing);
         self.mark_dirty();
     }
@@ -565,7 +565,8 @@ impl ViewProgram {
 
     fn set_display_image(&mut self, data: Arc<ImageData>) {
         let framing = self.crop_fractions();
-        self.cleared_framing = None;
+        self.cleared_size = None;
+        self.media += 1;
         self.image_size = vec2(data.width as f32, data.height as f32);
         self.image = Some(data);
         self.animation = None;
@@ -611,7 +612,8 @@ impl ViewProgram {
         anim.set_speed(self.animation_speed);
         let first = Arc::clone(anim.current_image());
         let framing = self.crop_fractions();
-        self.cleared_framing = None;
+        self.cleared_size = None;
+        self.media += 1;
         self.image_size = vec2(first.width as f32, first.height as f32);
         self.image = Some(first);
         self.animation = Some(anim);
@@ -636,6 +638,7 @@ impl ViewProgram {
     /// Whether a source point is on the document as shown: inside the source,
     /// and inside every crop unless the original is shown.
     fn in_document(&self, p: Vec2) -> bool {
+        let modifiers = self.displayed_modifiers();
         if !(p.cmpge(Vec2::ZERO).all() && p.cmplt(self.image_size).all()) {
             return false;
         }
@@ -643,16 +646,18 @@ impl ViewProgram {
             return true;
         }
         let (w, h) = (self.image_size.x as u32, self.image_size.y as u32);
-        let out = chain_output_spec(ImageSpec::new(w, h), &plan_modifiers(&self.modifiers));
+        let out = chain_output_spec(ImageSpec::new(w, h), &plan_modifiers(&modifiers));
         let (dx, dy) = self.source_to_doc(p.x.floor() as f64, p.y.floor() as f64);
         let (dx, dy) = (dx.floor(), dy.floor());
         dx >= 0.0 && dy >= 0.0 && dx < out.w as f64 && dy < out.h as f64
     }
 
-    /// The readout follows what is on screen, so it ignores the stack while
-    /// the original is shown.
+    /// The readout follows what is on screen: the original while that is shown,
+    /// and the uncropped picture while the crop tool is open.
     fn readout_uses_modifiers(&self) -> bool {
-        !self.show_original && self.has_any_visible_modifier()
+        self.displayed_modifiers()
+            .iter()
+            .any(|m| m.has_visible_effect())
     }
 
     /// The displayed color under a point of the viewport, or None off the image.
@@ -1002,9 +1007,10 @@ impl ViewProgram {
     }
 
     fn source_to_doc(&self, x: f64, y: f64) -> (f64, f64) {
+        let modifiers = self.displayed_modifiers();
         let mut cur = ImageSpec::new(self.image_size.x as u32, self.image_size.y as u32);
         let (mut x, mut y) = (x, y);
-        for m in self.modifiers.iter() {
+        for m in modifiers.iter() {
             if !m.has_visible_effect() {
                 continue;
             }
@@ -1052,10 +1058,11 @@ impl ViewProgram {
         img_h: u32,
         f: impl FnOnce(&[Option<TextRaster>], &[Option<LayerView<'_>>]) -> R,
     ) -> R {
+        let modifiers = self.displayed_modifiers();
         use crate::modifiers::ModifierKind;
 
-        let inputs = stage_inputs(ImageSpec::new(img_w, img_h), &self.modifiers);
-        let text_key = hash_text_modifiers(&self.modifiers, &inputs);
+        let inputs = stage_inputs(ImageSpec::new(img_w, img_h), &modifiers);
+        let text_key = hash_text_modifiers(&modifiers, &inputs);
         let mut cache = self.raster_cache.lock().unwrap_or_else(|e| e.into_inner());
         let stale = cache
             .as_ref()
@@ -1071,16 +1078,16 @@ impl ViewProgram {
                 text_key,
                 w: img_w,
                 h: img_h,
-                text: crate::modifiers::text_raster::build_layers(&self.modifiers, img_w, img_h),
+                text: crate::modifiers::text_raster::build_layers(&modifiers, img_w, img_h),
                 drawing,
             });
         }
         let c = cache.as_mut().unwrap();
-        if c.drawing.len() != self.modifiers.len() {
+        if c.drawing.len() != modifiers.len() {
             c.drawing.clear();
-            c.drawing.resize_with(self.modifiers.len(), || None);
+            c.drawing.resize_with(modifiers.len(), || None);
         }
-        for (i, m) in self.modifiers.iter().enumerate() {
+        for (i, m) in modifiers.iter().enumerate() {
             match &m.kind {
                 ModifierKind::Drawing(d) if m.has_visible_effect() => {
                     let stage = inputs[i];
@@ -1105,10 +1112,6 @@ impl ViewProgram {
         f(&c.text, &views)
     }
 
-    fn has_any_visible_modifier(&self) -> bool {
-        self.modifiers.iter().any(|m| m.has_visible_effect())
-    }
-
     fn sample_pixel(
         &self,
         text_layers: &[Option<TextRaster>],
@@ -1128,8 +1131,9 @@ impl ViewProgram {
         y0: u32,
         y1: u32,
     ) -> Option<(Vec<u8>, u32, u32)> {
+        let modifiers = self.displayed_modifiers();
         let (w, h) = (image.width, image.height);
-        let plan = plan_modifiers(&self.modifiers);
+        let plan = plan_modifiers(&modifiers);
         if !cpu::plan_is_bandable(ImageSpec::new(w, h), &plan) {
             return None;
         }
@@ -1141,7 +1145,7 @@ impl ViewProgram {
             return None;
         }
         let band = cpu::render_band(
-            &self.modifiers,
+            &modifiers,
             text_layers,
             drawing_layers,
             &pixels,
@@ -1160,11 +1164,12 @@ impl ViewProgram {
         image: &ImageData,
         f: impl FnOnce(&[u8], u32, u32) -> R,
     ) -> Option<R> {
+        let modifiers = self.displayed_modifiers();
         let (w, h) = (image.width, image.height);
         let key = {
             let mut hasher = DefaultHasher::new();
             image.id.hash(&mut hasher);
-            hash_modifiers(&self.modifiers).hash(&mut hasher);
+            hash_modifiers(&modifiers).hash(&mut hasher);
             hasher.finish()
         };
         let mut guard = self.staged_cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -1174,9 +1179,8 @@ impl ViewProgram {
             if pixels.len() < image.size_bytes() {
                 return None;
             }
-            let staged =
-                cpu::render_full(&self.modifiers, text_layers, drawing_layers, &pixels, w, h);
-            let out = chain_output_spec(ImageSpec::new(w, h), &plan_modifiers(&self.modifiers));
+            let staged = cpu::render_full(&modifiers, text_layers, drawing_layers, &pixels, w, h);
+            let out = chain_output_spec(ImageSpec::new(w, h), &plan_modifiers(&modifiers));
             *guard = Some(StagedCache {
                 key,
                 w: out.w,
@@ -1196,9 +1200,10 @@ impl ViewProgram {
         px: u32,
         py: u32,
     ) -> Option<[u8; 4]> {
+        let modifiers = self.displayed_modifiers();
         let out = chain_output_spec(
             ImageSpec::new(image.width, image.height),
-            &plan_modifiers(&self.modifiers),
+            &plan_modifiers(&modifiers),
         );
         let (dx, dy) = self.source_to_doc(px as f64, py as f64);
         let (dx, dy) = (dx.floor(), dy.floor());
@@ -1308,6 +1313,7 @@ impl ViewProgram {
     }
 
     fn eyedropper_key(&self) -> Option<u64> {
+        let modifiers = self.displayed_modifiers();
         let img = self.cursor_image_pos?;
         let image = self.image.as_ref()?;
         let mut hasher = DefaultHasher::new();
@@ -1317,7 +1323,7 @@ impl ViewProgram {
         self.rotation.hash(&mut hasher);
         self.mirrored.hash(&mut hasher);
         self.show_original.hash(&mut hasher);
-        hash_modifiers(&self.modifiers).hash(&mut hasher);
+        hash_modifiers(&modifiers).hash(&mut hasher);
         Some(hasher.finish())
     }
 
@@ -1355,6 +1361,7 @@ impl ViewProgram {
     }
 
     pub fn cursor_pixels(&self, size: u32) -> Option<Vec<u8>> {
+        let modifiers = self.displayed_modifiers();
         let key = self.eyedropper_key();
         if let Some(key) = key
             && let Ok(guard) = self.eyedropper_cache.lock()
@@ -1400,7 +1407,7 @@ impl ViewProgram {
 
         let out = chain_output_spec(
             ImageSpec::new(image.width, image.height),
-            &plan_modifiers(&self.modifiers),
+            &plan_modifiers(&modifiers),
         );
         let oh = out.h as i64;
         let (ocx, ocy) = self.cursor_doc_pixel(cx, cy);
@@ -1525,9 +1532,7 @@ impl ViewProgram {
     }
 
     pub fn clear_media(&mut self) {
-        if self.image_size().is_some() {
-            self.cleared_framing = Some(self.crop_fractions());
-        }
+        self.cleared_size = self.image_size().or(self.cleared_size);
         self.release_image_pixels();
         self.image = None;
         self.image_size = Vec2::ZERO;
@@ -1560,6 +1565,7 @@ impl Program<Message> for ViewProgram {
                 crop_uv: [0.0, 0.0, 1.0, 1.0],
             },
             image: self.image.clone(),
+            media: self.media,
             scale: s,
             pan_ndc,
             rotation: self.rotation,
@@ -2771,6 +2777,34 @@ mod eyedropper_resize_tests {
     }
 
     #[test]
+    fn with_the_crop_tool_open_the_readout_covers_the_whole_picture() {
+        let (w, h) = (64u32, 48u32);
+        let invert = Modifier::new(ModifierKind::Invert(crate::modifiers::kinds::Invert {
+            amount: 1.0,
+        }));
+        let mut program = program_with(vec![invert, crop_at(0.0, 0.0, 32.0, 20.0)], w, h);
+        program.set_bounds(Rectangle::new(
+            iced::Point::ORIGIN,
+            iced::Size::new(640.0, 960.0),
+        ));
+        program.crop_tool_active = true;
+        program.fit();
+        let at = program
+            .image_uv_to_screen(vec2(50.5 / 64.0, 30.5 / 48.0))
+            .expect("on screen");
+        program.set_cursor_pos(Some(at));
+        let (x, y, _, rgba) = program.cursor_info().expect("readout");
+        assert_eq!((x, y), (50, 30), "the readout froze outside the crop");
+        assert!(
+            rgba[0].abs_diff(255 - 30 * 4) <= 1,
+            "the readout is not the pixel shown: {rgba:?}"
+        );
+        assert_eq!(program.color_at(at), Some(rgba));
+        let loupe = program.cursor_pixels(3).expect("loupe");
+        assert_eq!(&loupe[16..20], &rgba, "the loupe is not centered there");
+    }
+
+    #[test]
     fn while_the_original_is_shown_the_readout_shows_it_too() {
         let (w, h) = (64u32, 48u32);
         let invert = Modifier::new(ModifierKind::Invert(crate::modifiers::kinds::Invert {
@@ -2807,6 +2841,32 @@ mod eyedropper_resize_tests {
             (10.0, 5.0, 30.0, 20.0),
             "clearing the media widened the crop to the whole frame"
         );
+    }
+
+    #[test]
+    fn a_crop_undone_with_nothing_open_stays_undone() {
+        let (w, h) = (64u32, 48u32);
+        let mut program = program_with(vec![crop_at(10.0, 5.0, 30.0, 20.0)], w, h);
+        program.clear_media();
+        program.modifiers = Arc::new(vec![crop_at(0.0, 0.0, 40.0, 40.0)]);
+        program.clear_media();
+        program.set_image(ImageData::new(banded(w, h), w, h));
+        let c = program.modifiers[0].kind.as_crop().expect("crop");
+        assert_eq!(
+            (c.x, c.y, c.width, c.height),
+            (0.0, 0.0, 40.0, 40.0),
+            "opening an image brought back the crop that was undone"
+        );
+    }
+
+    #[test]
+    fn a_stack_pasted_with_nothing_open_keeps_its_own_framing() {
+        let mut program = program_with(vec![], 64, 48);
+        program.clear_media();
+        program.paste_stack(vec![crop_at(100.0, 100.0, 200.0, 200.0)], (400, 400));
+        program.set_image(ImageData::new(banded(200, 200), 200, 200));
+        let c = program.modifiers[0].kind.as_crop().expect("crop");
+        assert_eq!((c.x, c.y, c.width, c.height), (50.0, 50.0, 100.0, 100.0));
     }
 
     #[test]

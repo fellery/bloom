@@ -15,6 +15,7 @@ pub mod view_program;
 
 mod error;
 mod gpu;
+pub mod gpu_log;
 #[cfg(test)]
 mod histogram_scale_probe;
 #[cfg(test)]

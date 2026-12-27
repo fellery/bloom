@@ -85,7 +85,7 @@ impl DisplayPass {
 }
 
 #[cfg(test)]
-mod straight_alpha_tests {
+pub(crate) mod straight_alpha_tests {
     use super::DisplayPass;
     use crate::wgpu::gpu;
     use crate::wgpu::test_device::{GPU_LOCK, try_device};
@@ -99,7 +99,13 @@ mod straight_alpha_tests {
 
     const FMT: TextureFormat = TextureFormat::Rgba8Unorm;
 
-    fn texture(device: &Device, w: u32, h: u32, mips: u32, usage: TextureUsages) -> Texture {
+    pub(crate) fn texture(
+        device: &Device,
+        w: u32,
+        h: u32,
+        mips: u32,
+        usage: TextureUsages,
+    ) -> Texture {
         device.create_texture(&TextureDescriptor {
             label: Some("straight-alpha-test"),
             size: Extent3d {
@@ -133,7 +139,14 @@ mod straight_alpha_tests {
         );
     }
 
-    fn read(device: &Device, queue: &Queue, tex: &Texture, mip: u32, w: u32, h: u32) -> Vec<u8> {
+    pub(crate) fn read(
+        device: &Device,
+        queue: &Queue,
+        tex: &Texture,
+        mip: u32,
+        w: u32,
+        h: u32,
+    ) -> Vec<u8> {
         let row = (w * 4).div_ceil(256) * 256;
         let buf = gpu::readback_buffer(device, (row * h) as u64, Some("straight-alpha-read"));
         let mut enc = device.create_command_encoder(&CommandEncoderDescriptor::default());

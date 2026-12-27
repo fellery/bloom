@@ -18,6 +18,7 @@ use iced::{
 use crate::{
     modifiers::Modifier,
     wgpu::{
+        error::ViewError,
         media::image_data::ImageData,
         passes::{checkerboard::CheckerboardUniforms, pixel_grid::PixelGridUniforms},
         view_pipeline::{DisplayUniforms, ViewPipeline},
@@ -28,6 +29,7 @@ use crate::{
 pub struct ViewPrimitive {
     pub uniforms: DisplayUniforms,
     pub image: Option<Arc<ImageData>>,
+    pub media: u64,
     pub scale: f32,
     pub pan_ndc: Vec2,
     pub rotation: u8,
@@ -67,10 +69,19 @@ impl Primitive for ViewPrimitive {
 
         pipeline.mipmap_zoom_out = self.mipmap_zoom_out;
         if let Some(image) = &self.image
-            && pipeline.needs_upload(image.id)
-            && let Err(e) = pipeline.upload_image(device, queue, image)
+            && pipeline.needs_upload(self.media, image)
+            && let Err(e) = pipeline.upload_image(device, queue, self.media, image)
         {
-            eprintln!("upload_image failed: {e}");
+            match e {
+                ViewError::Gpu(_) => super::gpu_log::report(
+                    &format!(
+                        "could not upload a {}x{} image: {e}",
+                        image.width, image.height
+                    ),
+                    "The GPU could not hold this picture. Details are in gpu.log.",
+                ),
+                _ => eprintln!("upload_image failed: {e}"),
+            }
             return;
         }
         pipeline.update(

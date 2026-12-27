@@ -70,7 +70,7 @@ use crate::{
     wgpu::{
         error::ViewError,
         gpu,
-        media::image_data::{ImageData, ImageId},
+        media::image_data::ImageData,
         modifier_pipeline::ModifierPipeline,
         passes::{
             checkerboard::{CheckerboardPass, CheckerboardUniforms},
@@ -273,13 +273,17 @@ pub struct ViewPipeline {
     source: Option<TiledSource>,
     modifier_pipeline: Option<ModifierPipeline>,
     pending_source_dirty: bool,
-    failed_upload: Option<ImageId>,
+    failed_upload: Option<UploadKey>,
     scale_factor: f32,
     last_checker_uniforms: Option<CheckerboardUniforms>,
     pub mipmap_zoom_out: bool,
     last_view: Option<DisplayUniforms>,
     view_changed_at: std::time::Instant,
 }
+
+/// What decides whether an upload fits. Every frame of a video has its own
+/// image id, so a failure is remembered by the media and its size instead.
+type UploadKey = (u64, u32, u32, bool);
 
 const VIEW_SETTLE: std::time::Duration = std::time::Duration::from_millis(120);
 
@@ -300,6 +304,7 @@ impl ViewPipeline {
         &mut self,
         device: &Device,
         queue: &Queue,
+        media: u64,
         image: &ImageData,
     ) -> Result<(), ViewError> {
         if !image.pixels_available() {
@@ -351,7 +356,7 @@ impl ViewPipeline {
             }
             Err(e) => {
                 // Retrying each frame would repeat the failing allocation.
-                self.failed_upload = Some(image.id);
+                self.failed_upload = Some(self.upload_key(media, image));
                 Err(ViewError::Gpu(e))
             }
         }
@@ -599,7 +604,7 @@ impl ViewPipeline {
                         continue;
                     }
                     bind_groups.push(if zoomed_out {
-                        (&tile.zoom_out_bind_group, true)
+                        (&tile.zoom_out_bind_group, source.has_mipmaps)
                     } else if smooth_zoom_in {
                         (&tile.linear_bind_group, true)
                     } else {
@@ -652,12 +657,16 @@ impl ViewPipeline {
         }
     }
 
-    pub fn needs_upload(&self, image_id: ImageId) -> bool {
-        if self.failed_upload == Some(image_id) {
+    fn upload_key(&self, media: u64, image: &ImageData) -> UploadKey {
+        (media, image.width, image.height, self.mipmap_zoom_out)
+    }
+
+    pub fn needs_upload(&self, media: u64, image: &ImageData) -> bool {
+        if self.failed_upload == Some(self.upload_key(media, image)) {
             return false;
         }
         match &self.source {
-            Some(s) => s.image_id != image_id,
+            Some(s) => s.image_id != image.id,
             None => true,
         }
     }
@@ -1285,6 +1294,101 @@ mod display_harness {
                 place_tile(t, g),
                 "placement is not a function of the geometry alone"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod upload_tests {
+    use super::*;
+    use crate::wgpu::passes::display::straight_alpha_tests::{read, texture};
+    use crate::wgpu::test_device::{GPU_LOCK, try_device};
+    use iced::wgpu::CommandEncoderDescriptor;
+
+    const FMT: TextureFormat = TextureFormat::Rgba8Unorm;
+
+    #[test]
+    fn a_failed_upload_is_not_retried_for_each_frame_of_the_same_media() {
+        let _serialize = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((device, queue)) = try_device() else {
+            return;
+        };
+        let mut p = ViewPipeline::new(&device, &queue, FMT);
+        let frame = |w| ImageData::new(vec![0; (w * 4 * 4) as usize], w, 4);
+        p.failed_upload = Some(p.upload_key(1, &frame(4)));
+
+        assert!(!p.needs_upload(1, &frame(4)), "the next frame retried");
+        assert!(p.needs_upload(1, &frame(8)), "another size was not tried");
+        assert!(p.needs_upload(2, &frame(4)), "other media was not tried");
+        p.mipmap_zoom_out = !p.mipmap_zoom_out;
+        assert!(p.needs_upload(1, &frame(4)), "without mips was not tried");
+    }
+
+    #[test]
+    fn zooming_out_blends_pixels_only_with_the_preference_on() {
+        let _serialize = GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((device, queue)) = try_device() else {
+            return;
+        };
+        let (n, shown) = (32u32, 22u32);
+        let stripes = (0..n * n)
+            .flat_map(|i| {
+                let v = if i % 2 == 0 { 255 } else { 0 };
+                [v, v, v, 255]
+            })
+            .collect();
+        let image = ImageData::new(stripes, n, n);
+        for smooth in [false, true] {
+            let mut p = ViewPipeline::new(&device, &queue, FMT);
+            p.mipmap_zoom_out = smooth;
+            p.upload_image(&device, &queue, 1, &image).expect("upload");
+            let side = shown as f32;
+            p.update(
+                &device,
+                &queue,
+                side / n as f32,
+                1.0,
+                &DisplayUniforms {
+                    transform: Mat4::IDENTITY,
+                    crop_uv: [0.0, 0.0, 1.0, 1.0],
+                },
+                vec2(side, side),
+                Vec2::ZERO,
+                0,
+                false,
+                [0.0, 0.0, n as f32, n as f32],
+                vec2(n as f32, n as f32),
+            );
+            let target = texture(
+                &device,
+                shown,
+                shown,
+                1,
+                TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            );
+            let mut enc = device.create_command_encoder(&CommandEncoderDescriptor::default());
+            p.render_display(
+                &mut enc,
+                &target.create_view(&Default::default()),
+                &Rectangle {
+                    x: 0,
+                    y: 0,
+                    width: shown,
+                    height: shown,
+                },
+                &Rectangle {
+                    x: 0.0,
+                    y: 0.0,
+                    width: side,
+                    height: side,
+                },
+                false,
+            );
+            queue.submit([enc.finish()]);
+            let out = read(&device, &queue, &target, 0, shown, shown);
+            assert!(out.chunks_exact(4).all(|px| px[3] == 255), "nothing drawn");
+            let blended = out.chunks_exact(4).any(|px| (10..245).contains(&px[0]));
+            assert_eq!(blended, smooth, "zoom-out filtering on: {smooth}");
         }
     }
 }

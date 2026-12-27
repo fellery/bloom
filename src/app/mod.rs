@@ -1277,7 +1277,9 @@ impl App {
             (_, event::Status::Ignored) => Some(Message::Event(event)),
             _ => None,
         });
-        let mut subs = vec![events];
+        let gpu_errors = Subscription::run(crate::wgpu::gpu_log::notices)
+            .map(|notice| Message::Notify(Notification::error(notice)));
+        let mut subs = vec![events, gpu_errors];
 
         if let Some(delay) = self.transport.tick_interval(&self.program) {
             let delay = delay.max(Duration::from_millis(1));

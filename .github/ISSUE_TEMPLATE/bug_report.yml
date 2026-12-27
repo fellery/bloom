@@ -57,7 +57,7 @@ body:
     attributes:
       label: Crash log
       description: >
-        On a crash, bloom writes crash.log to its data directory
+        On a crash, bloom writes crash.log to its data directory, and gpu.log on a GPU error
         (%LOCALAPPDATA%\bloom on Windows, ~/.local/share/bloom on Linux,
-        ~/Library/Application Support/bloom on macOS). Paste it if there is one.
+        ~/Library/Application Support/bloom on macOS). Paste them if they exist.
       render: text

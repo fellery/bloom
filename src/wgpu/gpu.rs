@@ -39,14 +39,17 @@ pub fn gpu_scoped<T>(device: &Device, f: impl FnOnce() -> T) -> Result<T, String
     }
 }
 
-/// Logs GPU errors nothing scoped instead of aborting a release build. Debug
+/// Reports GPU errors nothing scoped instead of aborting a release build. Debug
 /// builds keep wgpu's panic so a misuse is found where it happens.
 pub fn log_uncaptured_errors(device: &Device) {
     if cfg!(debug_assertions) {
         return;
     }
     device.on_uncaptured_error(std::sync::Arc::new(|e: iced::wgpu::Error| {
-        eprintln!("uncaptured GPU error: {e}");
+        super::gpu_log::report(
+            &format!("uncaptured GPU error: {e}"),
+            "A GPU error occurred, so the picture may be wrong. Details are in gpu.log.",
+        );
     }));
 }
 
