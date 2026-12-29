@@ -22,7 +22,7 @@ mod histogram_scale_probe;
 mod large_image_probe;
 pub mod modifier_pipeline;
 pub mod passes;
-mod scale;
+pub(crate) mod scale;
 #[cfg(test)]
 mod test_device;
 mod tiled_source;

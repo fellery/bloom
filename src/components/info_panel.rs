@@ -36,6 +36,7 @@ use crate::styles::{
     panel_divider_style, svg_color_style,
 };
 use crate::ui::{format_duration, format_duration_of, with_tooltip_delay};
+use crate::wgpu::scale::percent_label;
 use crate::wgpu::view_program::{Histogram as HistogramData, ViewProgram};
 use crate::widgets::histogram::Histogram;
 
@@ -327,11 +328,7 @@ pub fn view<'a>(
         image_rows.push(row_item("Dimensions", format!("{} x {}", w, h), muted));
         image_rows.push(row_item("Aspect ratio", aspect_ratio_str(w, h), muted));
     }
-    image_rows.push(row_item(
-        "Scale",
-        format!("{:.0}%", program.zoom() * 100.0),
-        muted,
-    ));
+    image_rows.push(row_item("Scale", percent_label(program.zoom()), muted));
     #[cfg(feature = "av")]
     let is_video = video.is_some();
     #[cfg(not(feature = "av"))]

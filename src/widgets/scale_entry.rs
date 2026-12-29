@@ -15,6 +15,7 @@ use iced::mouse;
 use iced::{Background, Border, Color, Element, Event, Length, Rectangle, Renderer, Size, Theme};
 
 use crate::styles::radius;
+use crate::wgpu::scale::percent_label;
 use crate::widgets::field_editor;
 
 pub struct ScaleEntry<Message> {
@@ -291,7 +292,7 @@ where
 
         let display = match state {
             State::Pending { .. } => self.pct_string(),
-            _ => format!("{}%", (self.value * 100.0).round() as i32),
+            _ => percent_label(self.value),
         };
         field_editor::draw_centered_text(
             renderer,
